@@ -9,7 +9,7 @@ import { WINDOW_DAYS, averageDailyUse, reorder, wholeDays, type DayTotals, type 
  */
 
 /** Movement types that are stock being used up. A cancelled order (`order_reverse`) nets its order out. */
-const USED = sql.raw(`('order', 'order_reverse', 'checkin_kit', 'waste')`);
+const USED = sql.raw(`('order', 'order_reverse', 'checkin_kit', 'waste', 'withdrawal')`);
 
 export interface ForecastRow extends StockRow, Reorder {
 	avgDailyMilli: number | null;

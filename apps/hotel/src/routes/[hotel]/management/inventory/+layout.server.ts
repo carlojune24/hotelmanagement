@@ -7,5 +7,5 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 	const role = locals.role;
 	const isAdmin = locals.user?.isPlatformAdmin ?? false;
 	const can = (cap: string) => isAdmin || (role ? roleCan(role.capabilities, cap) : false);
-	return { inventory: { canWrite: can('inventory:write'), canManage: can('inventory:manage') } };
+	return { inventory: { canWrite: can('inventory:write'), canWithdraw: can('inventory:withdraw'), canManage: can('inventory:manage') } };
 };

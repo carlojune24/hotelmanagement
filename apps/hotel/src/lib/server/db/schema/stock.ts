@@ -57,6 +57,7 @@ export const stockItems = pgTable(
  * `waste` / `adjust_out` / `order` draw down oldest-batch-first, one row per batch drawn from.
  * `order_reverse` puts a cancelled dining order's ingredients back (see `syncDiningOrderStock`).
  * `checkin_kit` is the guest amenities handed out at a room check-in.
+ * `withdrawal` is supplies taken out for use (pens, tape, ink): usage, not waste, with who took it.
  * `restock_void` takes back an untouched batch when its supplier receipt (restock) is voided.
  */
 export const stockMovementType = pgEnum('stock_movement_type', [
@@ -67,7 +68,8 @@ export const stockMovementType = pgEnum('stock_movement_type', [
 	'order',
 	'order_reverse',
 	'checkin_kit',
-	'restock_void'
+	'restock_void',
+	'withdrawal'
 ]);
 
 /**
@@ -111,6 +113,8 @@ export const stockMovements = pgTable(
 		countId: uuid('count_id').references((): AnyPgColumn => stockCounts.id, { onDelete: 'set null' }),
 		/** A `restock` batch received on a purchase order: the PO receipt it was bought on. */
 		purchaseReceiptId: uuid('purchase_receipt_id').references((): AnyPgColumn => purchaseOrderReceipts.id, { onDelete: 'set null' }),
+		/** `withdrawal` only: who took the supplies (typed — they may have no login). */
+		takenBy: text('taken_by'),
 		createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},

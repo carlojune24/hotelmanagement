@@ -99,7 +99,8 @@ describe('the dining role', () => {
 			'dining:sell',
 			// Kitchen stock: receive and write off. Adding items (`inventory:manage`) stays with admin.
 			'inventory:read',
-			'inventory:write'
+			'inventory:write',
+			'inventory:withdraw'
 		]);
 		expect(roleCan(ROLE_CAPS.dining, 'inventory:manage')).toBe(false);
 		expect(isDiningOnly(ROLE_CAPS.dining)).toBe(true);
