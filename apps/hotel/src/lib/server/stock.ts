@@ -117,7 +117,7 @@ export async function updateStockItem(hotelId: string, itemId: string, input: St
 }
 
 /** Locks the item row so two draw-downs (or a draw-down and a restock) on it run one after the other. */
-async function lockItem(tx: Tx, hotelId: string, itemId: string): Promise<StockItem> {
+export async function lockItem(tx: Tx, hotelId: string, itemId: string): Promise<StockItem> {
 	const [item] = await tx
 		.select()
 		.from(stockItems)
@@ -127,7 +127,7 @@ async function lockItem(tx: Tx, hotelId: string, itemId: string): Promise<StockI
 	return item;
 }
 
-async function onHand(tx: Tx, itemId: string): Promise<number> {
+export async function onHand(tx: Tx, itemId: string): Promise<number> {
 	const [r] = await tx
 		.select({ q: sql<string>`coalesce(sum(${stockMovements.qtyMilli}), 0)` })
 		.from(stockMovements)
@@ -846,7 +846,8 @@ export interface RestockInput {
 }
 
 /**
- * Encodes a supplier receipt: every line becomes a FIFO batch tagged with the restock, and the
+ * Legacy: no page calls this since purchase orders replaced Restock (2026-11); kept so the
+ * voidRestock tests can build old receipts. Encodes a supplier receipt: every line becomes a FIFO batch tagged with the restock, and the
  * receipt total becomes one expense (unpaid — Finance pays it) in the same transaction, so stock
  * and money can never disagree. Returns the restock id.
  */

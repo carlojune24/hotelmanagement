@@ -7,6 +7,8 @@ import {
 	expenseCategories,
 	expenses,
 	hotels,
+	purchaseOrderReceipts,
+	purchaseOrders,
 	recurringExpenses,
 	users,
 	vendors,
@@ -346,6 +348,14 @@ export async function voidExpense(
 			.limit(1);
 		if (!e) throw new FinanceError('Expense not found.');
 		if (e.status === 'void') throw new FinanceError('Already voided.');
+		// Paid from a purchase order's cash advance: voiding it alone would leave the advance unbalanced.
+		const [po] = await tx
+			.select({ number: purchaseOrders.number })
+			.from(purchaseOrderReceipts)
+			.innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderReceipts.purchaseOrderId))
+			.where(sql`${purchaseOrderReceipts.hotelExpenseId} = ${expenseId} or ${purchaseOrderReceipts.diningExpenseId} = ${expenseId}`)
+			.limit(1);
+		if (po) throw new FinanceError(`This expense came from purchase order PO-${String(po.number).padStart(4, '0')} and was paid from its cash advance. It can't be voided on its own.`);
 
 		if (e.status === 'paid') {
 			const movements = await tx

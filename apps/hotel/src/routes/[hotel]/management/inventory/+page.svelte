@@ -177,8 +177,8 @@
 							{formatQty(r.onHandMilli, r.unit)}
 						</span>
 						{#if data.inventory.canWrite && r.isActive}
-							<Button variant="outline" class="gap-1.5" href="/{page.params.hotel}/management/inventory/restock/new?item={r.id}" aria-label="Restock {r.name}">
-								<PackagePlusIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">Restock</span>
+							<Button variant="outline" class="gap-1.5" href="/{page.params.hotel}/management/purchase-orders/new?item={r.id}" aria-label="Buy {r.name}">
+								<PackagePlusIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">Buy</span>
 							</Button>
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger>

@@ -35,6 +35,9 @@ export const COA_SEED: CoaSeedAccount[] = [
 		isSystem: true
 	},
 	{ code: '1200', name: 'Accounts Receivable', type: 'asset', subtype: 'accounts_receivable', normalBalance: 'debit' },
+	// Purchase-order cash held by a buyer until liquidated. Also inserted for existing hotels by migration 0129.
+	// shortcut: finance-core has no "advances to staff" subtype yet, so it borrows prepaid_expense (a debit asset); add one in finance-core's next release.
+	{ code: '1300', name: 'Cash Advances to Staff', type: 'asset', subtype: 'prepaid_expense', normalBalance: 'debit', isSystem: true },
 
 	// Liabilities
 	{ code: '2010', name: 'Accounts Payable', type: 'liability', subtype: 'accounts_payable', normalBalance: 'credit' },
@@ -176,7 +179,9 @@ export const CASH_CATEGORY_TO_COA_CODE: Record<CashCategory, string> = {
 	owner_draw: '3020',
 	adjustment: '5990',
 	security_deposit_hold: '2041',
-	security_deposit_refund: '2041'
+	security_deposit_refund: '2041',
+	cash_advance: '1300',
+	cash_advance_return: '1300'
 };
 
 /** `expense_categories.group` -> seeded COA `code`, for the specific expense-account

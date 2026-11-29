@@ -85,7 +85,8 @@ export const cashCategoryAccounts = pgTable(
 // Journal entries — immutable double-entry ledger
 // ---------------------------------------------------------------------------
 
-export const journalSourceType = pgEnum('journal_source_type', ['cash_movement', 'manual']);
+// `purchase_order`: a PO receipt's expense paid out of the buyer's cash advance (no cash moves then; the advance already left).
+export const journalSourceType = pgEnum('journal_source_type', ['cash_movement', 'manual', 'purchase_order']);
 
 /** Immutable header. Corrections are made only by posting a reversing entry
  *  (`reversalOfEntryId` set, every line's debit/credit swapped) — never by editing

@@ -45,12 +45,21 @@ export async function stockForecast(hotelId: string, timezone: string, today: st
 			where m.hotel_id = ${hotelId} and ${local} between ${start}::date and ${today}::date
 			group by m.item_id, d`),
 		db.execute<{ item_id: string; supplier: string | null }>(sql`
-			select distinct on (m.item_id) m.item_id, coalesce(v.name, r.vendor_name) supplier
-			from stock_movements m
-			join stock_restocks r on r.id = m.restock_id and r.voided_at is null
-			left join vendors v on v.id = r.vendor_id
-			where m.hotel_id = ${hotelId} and m.type = 'restock'
-			order by m.item_id, r.receipt_date desc, r.created_at desc`)
+			select distinct on (item_id) item_id, supplier from (
+				select m.item_id, coalesce(v.name, r.vendor_name) supplier, r.receipt_date d, r.created_at c
+				from stock_movements m
+				join stock_restocks r on r.id = m.restock_id and r.voided_at is null
+				left join vendors v on v.id = r.vendor_id
+				where m.hotel_id = ${hotelId} and m.type = 'restock'
+				union all
+				-- Bought on a purchase order: the supplier on the receipt it was tagged to.
+				select m.item_id, v.name, pr.receipt_date, pr.created_at
+				from stock_movements m
+				join purchase_order_receipts pr on pr.id = m.purchase_receipt_id
+				left join vendors v on v.id = pr.vendor_id
+				where m.hotel_id = ${hotelId} and m.type = 'restock'
+			) s
+			order by item_id, d desc, c desc`)
 	]);
 
 	const openingBy = new Map(opening.map((r) => [r.item_id, Number(r.q)]));

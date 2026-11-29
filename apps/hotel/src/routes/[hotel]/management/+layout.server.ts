@@ -5,6 +5,7 @@ import { countUnreadGuestMessages } from '$lib/server/guest-messages';
 import { countUpcomingReservations } from '$lib/server/reservations';
 import { countSupportAttention } from '$lib/server/support-chat';
 import { countLowStock } from '$lib/server/stock';
+import { countPurchaseAttention } from '$lib/server/purchase-orders';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ locals, url, route, params, depends }) => {
@@ -17,6 +18,7 @@ export const load: LayoutServerLoad = async ({ locals, url, route, params, depen
 			hotel: locals.hotel,
 			role: locals.role,
 			lowStockCount: 0,
+			purchaseBadge: 0,
 			unreadMessageCount: 0,
 			upcomingReservationCount: 0,
 			supportBadge: 0,
@@ -63,12 +65,18 @@ export const load: LayoutServerLoad = async ({ locals, url, route, params, depen
 
 	// Stock items low or below zero, for the Inventory sidebar item.
 	const lowStockCount = can('inventory:read') ? await countLowStock(locals.hotel!.id) : 0;
+	// POs waiting for approval (approvers), plus cash advances out 2+ days (whoever hands out or holds the cash).
+	const purchaseBadge = await countPurchaseAttention(locals.hotel!.id, {
+		approve: can('expense:approve'),
+		watchAdvances: can('expense:pay') || can('inventory:write')
+	});
 
 	return {
 		user: locals.user,
 		hotel: locals.hotel,
 		role: locals.role,
 		lowStockCount,
+		purchaseBadge,
 		unreadMessageCount,
 		upcomingReservationCount,
 		supportBadge: supportAttention.queued + supportAttention.unreadMine,

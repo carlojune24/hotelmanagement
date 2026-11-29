@@ -219,7 +219,10 @@ export const cashCategory = pgEnum('cash_category', [
 	'owner_draw',
 	'adjustment',
 	'security_deposit_hold',
-	'security_deposit_refund'
+	'security_deposit_refund',
+	// A purchase order's cash advance handed to the buyer (and any top-up paid back to them), and its change returned.
+	'cash_advance',
+	'cash_advance_return'
 ]);
 
 export const cashCounterpartyType = pgEnum('cash_counterparty_type', [

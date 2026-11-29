@@ -43,7 +43,9 @@
 		owner_draw: 'Owner draws',
 		adjustment: 'Adjustments',
 		security_deposit_hold: 'Security deposits held',
-		security_deposit_refund: 'Security deposits returned'
+		security_deposit_refund: 'Security deposits returned',
+		cash_advance: 'Cash advances out',
+		cash_advance_return: 'Cash advance change returned'
 	};
 	const categoryLabel = (c: string) => CATEGORY[c] ?? c.replace(/_/g, ' ');
 	const humanize = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());

@@ -19,7 +19,7 @@ export interface PostJournalEntryInput {
 	hotelId: string;
 	entryDate: string;
 	memo?: string | null;
-	sourceType: 'cash_movement' | 'manual';
+	sourceType: 'cash_movement' | 'manual' | 'purchase_order';
 	sourceId?: string | null;
 	reversalOfEntryId?: string | null;
 	lines: PostJournalEntryLine[];

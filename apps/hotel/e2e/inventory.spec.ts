@@ -13,8 +13,10 @@ import { closeDb, hotelIdFor, sql } from './db';
  * Needs: a dining venue with a plain available dish (no add-ons), a room type with a rate plan and an
  * active room, no stock count already open, and the E2E account as hotel admin.
  *
- * Leaves nothing behind: the confirmed booking it checks in is inserted directly (no money moves) and
- * everything this run made — its E2E items (with their recipe / kit lines and movements), the count,
+ * Stock comes in through a purchase order (approve, cash advance, liquidate), so the account the
+ * advance comes from needs at least ₱1,234.50. That PO's money trail (advance, two paid expenses, ledger
+ * entries, labelled E2E) stays in the dev database: money is never hand-deleted.
+ * Everything else this run made — its E2E items (with their recipe / kit lines and movements), the count,
  * the dining order and the booking — is deleted in afterAll.
  */
 
@@ -26,13 +28,18 @@ const BRUSH = name('Toothbrush');
 const TOWEL = name('Towel');
 const SUPPLIER = name('Supplier');
 const OR_NO = `E2E-OR-${RUN}`;
+const BUYER = name('Buyer');
+const PNG = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+	'base64'
+);
 
 let hotelId = '';
 let venueId = '';
 let dish: { id: string; name: string };
 let roomType: { id: string; planId: string };
 let t0 = '';
-const made = { orders: [] as string[], bookingOrders: [] as string[], guests: [] as string[], counts: [] as string[], restocks: [] as string[] };
+const made = { orders: [] as string[], bookingOrders: [] as string[], guests: [] as string[], counts: [] as string[] };
 
 const itemId = async (n: string) => (await sql<{ id: string }[]>`select id from stock_items where hotel_id = ${hotelId} and name = ${n}`)[0]?.id;
 const onHand = async (n: string) =>
@@ -73,15 +80,9 @@ test.afterAll(async () => {
 		const items = (await sql<{ id: string }[]>`select id from stock_items where hotel_id = ${hotelId} and name like ${`E2E % ${RUN}`}`).map((r) => r.id);
 		const bookings = await bookingIds(); // before the orders (and with them the bookings) go
 		if (made.counts.length) await sql`delete from stock_counts where id in ${sql(made.counts)}`;
-		// Restock expenses are unpaid (no cash moved), so they can go with their receipts.
-		const restockExpenses = made.restocks.length
-			? (await sql<{ id: string }[]>`select expense_id id from stock_restocks where id in ${sql(made.restocks)} and expense_id is not null`).map((r) => r.id)
-			: [];
 		if (items.length) {
 			await sql`delete from stock_movements where item_id in ${sql(items)}`;
-			if (made.restocks.length) await sql`delete from stock_restocks where id in ${sql(made.restocks)}`;
-			if (restockExpenses.length) await sql`delete from expenses where id in ${sql(restockExpenses)} and status <> 'paid'`;
-			await sql`delete from stock_items where id in ${sql(items)}`; // cascades its recipe / kit lines
+			await sql`delete from stock_items where id in ${sql(items)}`; // cascades its recipe / kit / PO lines
 		}
 		if (made.orders.length) await sql`delete from dining_orders where id in ${sql(made.orders)}`;
 		if (made.bookingOrders.length) {
@@ -92,7 +93,7 @@ test.afterAll(async () => {
 			await sql`delete from guests where id in ${sql(made.guests)}`;
 		}
 		// This run's audit rows only: its own entities, and the recipe / kit it set (on a real dish / room type).
-		const ours = [...items, ...made.orders, ...made.counts, ...bookings, ...made.restocks, ...restockExpenses];
+		const ours = [...items, ...made.orders, ...made.counts, ...bookings];
 		await sql`delete from audit_log where hotel_id = ${hotelId} and created_at >= ${t0}::timestamptz
 			and (action in ('stock_recipe.set', 'stock_kit.set') or (cardinality(${ours}::text[]) > 0 and entity_id::text = any(${ours}::text[])))`;
 	}
@@ -132,54 +133,84 @@ test('items: add a dining item, two hotel consumables and a reusable hotel item'
 	await expect(page.getByText(/There is already an item called/)).toBeVisible();
 });
 
-test('restock: one receipt puts its items in stock and becomes one unpaid expense', async ({ page }) => {
-	// Restock from the Stock page pre-fills that item.
+test('purchase order: drafted, approved, cash handed out, liquidated into stock and two expenses', async ({ page }) => {
+	const AMOUNT = 123_450;
+	const [acct] = await sql<{ name: string }[]>`select name from cash_accounts where hotel_id = ${hotelId} and is_active and deleted_at is null and current_balance_centavos >= ${AMOUNT} order by sort_order limit 1`;
+	test.skip(!acct, 'No cash account holds ₱1,234.50 for the advance.');
+
+	// Buy from the Stock page pre-fills that item.
 	await page.goto(`/${SLUG}/management/inventory`, { waitUntil: 'networkidle' });
-	await page.getByRole('link', { name: `Restock ${PORK}` }).click();
-	await page.waitForURL(/\/restock\/new\?item=/);
+	await page.getByRole('link', { name: `Buy ${PORK}` }).click();
+	await page.waitForURL(/\/purchase-orders\/new\?item=/);
 	await page.waitForLoadState('networkidle');
 	await expect(page.locator('[aria-label="Item 1"]')).toContainText(PORK);
 
-	await page.locator('#rs-vendor').fill(SUPPLIER);
-	await page.locator('#receiptNo').fill(OR_NO);
-	// Pork 2 kg (with expiry), soap 3 dozen = 36 pcs, toothbrushes 10, towels 20.
+	// Pork 2 kg, soap 3 dozen = 36 pcs, toothbrushes 10, towels 20.
 	await page.getByRole('spinbutton', { name: 'Quantity of item 1' }).fill('2');
 	await choose(page, page.locator('[aria-label="Unit of item 1"]'), 'kg');
-	await page.getByLabel('Expiry of item 1').fill('2031-01-31');
 	const lines: [string, string, string?][] = [[SOAP, '3', 'dozen'], [BRUSH, '10'], [TOWEL, '20']];
 	for (const [i, [n, q, u]] of lines.entries()) {
 		const k = i + 2;
-		await page.getByRole('button', { name: 'Add another item' }).click();
+		await page.getByRole('button', { name: 'Add an item' }).click();
 		await choose(page, page.locator(`[aria-label="Item ${k}"]`), n);
 		await page.getByRole('spinbutton', { name: `Quantity of item ${k}` }).fill(q);
 		if (u) await choose(page, page.locator(`[aria-label="Unit of item ${k}"]`), u);
 	}
 	await expect(page.getByText('= 36 pcs')).toBeVisible();
-	await page.locator('#total').fill('1234.50');
-	// Mixed departments → the expense defaults to Housekeeping supplies, for the hotel.
-	await expect(page.locator('#category')).toContainText('Housekeeping supplies');
+	await page.locator('#po-vendor').fill(SUPPLIER);
+	await page.locator('#po-estimate').fill('1234.50');
+	await page.screenshot({ path: 'test-results/inventory-po-draft.png', fullPage: true });
+	await page.getByRole('button', { name: 'Submit for approval' }).click();
+	await page.waitForURL(/\/purchase-orders\/[0-9a-f-]{36}$/);
+	const poId = page.url().split('/').pop()!;
+
+	// Finance approves, then hands the buyer the cash.
+	await page.getByRole('button', { name: 'Approve', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Hand out the cash' })).toBeVisible();
+	await page.locator('#po-buyer').fill(BUYER);
+	await page.locator('#po-amount').fill('1234.50');
+	await page.locator('#po-from').click();
+	await page.getByRole('option', { name: new RegExp(`^${acct!.name} ·`) }).click();
+	await page.getByRole('button', { name: /^Hand over/ }).click();
+	await expect(page.getByRole('heading', { name: 'Settle the advance' })).toBeVisible();
+
+	// Liquidate: one receipt, Hotel + Dining split, spent exactly the advance (no change).
+	await page.locator('#lq-no-1').fill(OR_NO);
+	await page.locator('#lq-total-1').fill('1234.50');
+	await page.locator('#lq-photos-1').setInputFiles([{ name: 'or.png', mimeType: 'image/png', buffer: PNG }]);
+	await page.getByRole('spinbutton', { name: `Bought of ${PORK}` }).fill('2');
+	await choose(page, page.locator(`[aria-label="Unit of ${PORK}"]`), 'kg');
+	await page.getByLabel(`Expiry of ${PORK}`).fill('2031-01-31');
+	await page.getByRole('spinbutton', { name: `Bought of ${SOAP}` }).fill('3');
+	await choose(page, page.locator(`[aria-label="Unit of ${SOAP}"]`), 'dozen');
+	await page.getByRole('spinbutton', { name: `Bought of ${BRUSH}` }).fill('10');
+	await page.getByRole('spinbutton', { name: `Bought of ${TOWEL}` }).fill('20');
+	await expect(page.getByText('Split it between Hotel and Dining.')).toBeVisible();
+	await page.locator('#lq-din-1').fill('500');
+	await page.locator('#lq-hot-1').fill('734.50');
 	await expect(page.getByText('Adds 4 items to stock')).toBeVisible();
-	await page.screenshot({ path: 'test-results/inventory-restock-form.png', fullPage: true });
-	await page.getByRole('button', { name: 'Save receipt' }).click();
-	await page.waitForURL(/\/restock\/[0-9a-f-]{36}\?saved=1$/);
-	made.restocks.push(page.url().match(/restock\/([0-9a-f-]{36})/)![1]!);
-	await expect(page.getByText('Saved. The items are in stock')).toBeVisible();
+	await page.screenshot({ path: 'test-results/inventory-po-liquidate.png', fullPage: true });
+	await page.getByRole('button', { name: 'Close PO' }).click();
+	await expect(page.getByText('Liquidated.')).toBeVisible();
 
 	expect(await onHand(PORK)).toBe(g(2000));
 	expect(await onHand(SOAP)).toBe(g(36));
 	expect(await onHand(BRUSH)).toBe(g(10));
 	expect(await onHand(TOWEL)).toBe(g(20));
-	const [e] = await sql<{ gross: string; vendor: string; inv: string; status: string; source: string; notes: string; cat: string }[]>`
-		select e.gross_centavos gross, e.vendor_name vendor, e.vendor_invoice_no inv, e.status, e.source, e.notes, c.name cat
-		from stock_restocks r join expenses e on e.id = r.expense_id join expense_categories c on c.id = e.category_id where r.id = ${made.restocks[0]!}`;
-	expect([Number(e!.gross), e!.vendor, e!.inv, e!.source, e!.cat]).toEqual([123_450, SUPPLIER, OR_NO, 'hotel', 'Housekeeping supplies']);
-	expect(['draft', 'approved']).toContain(e!.status); // Finance pays it
-	expect(e!.notes).toContain(`${PORK} 2 kg`);
-	await page.screenshot({ path: 'test-results/inventory-restock-detail.png', fullPage: true });
+	const exp = await sql<{ id: string; gross: string; source: string; status: string; inv: string; vendor: string; cat: string }[]>`
+		select e.id, e.gross_centavos gross, e.source, e.status, e.vendor_invoice_no inv, v.name vendor, c.name cat
+		from purchase_order_receipts r join expenses e on e.id in (r.hotel_expense_id, r.dining_expense_id)
+		join vendors v on v.id = e.vendor_id join expense_categories c on c.id = e.category_id
+		where r.purchase_order_id = ${poId} order by e.source`;
+	expect(exp.map((e) => [e.source, Number(e.gross), e.status, e.inv, e.vendor, e.cat])).toEqual([
+		['dining', 50_000, 'paid', OR_NO, SUPPLIER, 'Food & beverage cost'],
+		['hotel', 73_450, 'paid', OR_NO, SUPPLIER, 'Housekeeping supplies']
+	]);
+	await page.screenshot({ path: 'test-results/inventory-po-closed.png', fullPage: true });
 
-	// Finance → Expenses tells staff where stock receipts go, and the expense links back.
-	await page.getByRole('link', { name: 'Open in Finance' }).click();
-	await expect(page.getByRole('link', { name: `From Inventory restock ${OR_NO}` })).toBeVisible();
+	// The expense links back to its purchase order.
+	await page.goto(`/${SLUG}/management/finance/expenses/${exp[0]!.id}`, { waitUntil: 'networkidle' });
+	await expect(page.getByRole('link', { name: /^From purchase order PO-\d+$/ })).toBeVisible();
 });
 
 test('stock: record waste and the low flag', async ({ page }) => {
@@ -386,8 +417,8 @@ test('suppliers: add one in Inventory, pick it on a receipt, remove it', async (
 	const [v] = await sql<{ id: string }[]>`select id from vendors where hotel_id = ${hotelId} and name = ${name} and deleted_at is null`;
 	expect(v).toBeTruthy();
 
-	// The Restock supplier picker offers it.
-	await page.goto(`/${SLUG}/management/inventory/restock/new`, { waitUntil: 'networkidle' });
+	// The purchase order supplier picker offers it.
+	await page.goto(`/${SLUG}/management/purchase-orders/new`, { waitUntil: 'networkidle' });
 	await page.getByRole('button', { name: 'Show saved vendors' }).click();
 	await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');

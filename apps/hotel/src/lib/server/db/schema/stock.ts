@@ -5,7 +5,7 @@ import { users } from './auth';
 import { diningAddons, diningMenuItems, diningOrders } from './dining';
 import { bookings } from './bookings';
 import { roomTypes } from './inventory';
-import { expenses, vendors } from './finance';
+import { cashAccounts, expenses, vendors } from './finance';
 import { hotels } from './hotels';
 
 /**
@@ -109,6 +109,8 @@ export const stockMovements = pgTable(
 		restockId: uuid('restock_id').references((): AnyPgColumn => stockRestocks.id, { onDelete: 'set null' }),
 		/** The stock count an `adjust_in` / `adjust_out` row was posted from. */
 		countId: uuid('count_id').references((): AnyPgColumn => stockCounts.id, { onDelete: 'set null' }),
+		/** A `restock` batch received on a purchase order: the PO receipt it was bought on. */
+		purchaseReceiptId: uuid('purchase_receipt_id').references((): AnyPgColumn => purchaseOrderReceipts.id, { onDelete: 'set null' }),
 		createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
@@ -118,6 +120,7 @@ export const stockMovements = pgTable(
 		index('stock_movements_dining_order_idx').on(t.diningOrderId),
 		index('stock_movements_booking_idx').on(t.bookingId),
 		index('stock_movements_restock_idx').on(t.restockId),
+		index('stock_movements_purchase_receipt_idx').on(t.purchaseReceiptId),
 		index('stock_movements_open_batch_idx').on(t.itemId, t.createdAt).where(sql`${t.qtyRemainingMilli} > 0`)
 	]
 );
@@ -264,6 +267,124 @@ export const stockCountLines = pgTable(
 		varianceMilli: bigint('variance_milli', { mode: 'number' })
 	},
 	(t) => [uniqueIndex('stock_count_lines_uq').on(t.countId, t.itemId)]
+);
+
+/**
+ * Purchase order: the only way stock is bought. Inventory drafts it (from the shopping list), Finance
+ * approves it and hands a cash advance to the buyer, and the buyer liquidates it: receipts become
+ * expenses paid from the advance, items become stock, the change comes back. Rejecting sends it
+ * back to `draft` with the reason kept. No per-item prices: the estimate is one total.
+ */
+export const purchaseOrderStatus = pgEnum('purchase_order_status', ['draft', 'submitted', 'approved', 'cash_out', 'closed', 'cancelled']);
+
+export const purchaseOrders = pgTable(
+	'purchase_orders',
+	{
+		id: pk(),
+		hotelId: uuid('hotel_id')
+			.notNull()
+			.references(() => hotels.id, { onDelete: 'cascade' }),
+		/** Per-hotel running number, shown as PO-0001. */
+		number: integer('number').notNull(),
+		status: purchaseOrderStatus('status').notNull().default('draft'),
+		plannedVendorId: uuid('planned_vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+		plannedVendorName: text('planned_vendor_name'),
+		estimateCentavos: bigint('estimate_centavos', { mode: 'number' }).notNull(),
+		note: text('note'),
+		createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+		submittedAt: timestamp('submitted_at', { withTimezone: true }),
+		submittedBy: uuid('submitted_by').references(() => users.id, { onDelete: 'set null' }),
+		/** The last rejection; kept after it goes back to draft so Inventory sees why. */
+		rejectedAt: timestamp('rejected_at', { withTimezone: true }),
+		rejectedBy: uuid('rejected_by').references(() => users.id, { onDelete: 'set null' }),
+		rejectReason: text('reject_reason'),
+		approvedAt: timestamp('approved_at', { withTimezone: true }),
+		approvedBy: uuid('approved_by').references(() => users.id, { onDelete: 'set null' }),
+		/** The market runner who holds the cash — a typed name, not a login. */
+		buyerName: text('buyer_name'),
+		advanceCentavos: bigint('advance_centavos', { mode: 'number' }),
+		advanceAccountId: uuid('advance_account_id').references(() => cashAccounts.id, { onDelete: 'set null' }),
+		releasedAt: timestamp('released_at', { withTimezone: true }),
+		/** The staff member who handed the cash over. */
+		releasedBy: uuid('released_by').references(() => users.id, { onDelete: 'set null' }),
+		/** On close: change counted back in, or what the buyer was paid back for spending their own money. */
+		changeCentavos: bigint('change_centavos', { mode: 'number' }),
+		reimbursedCentavos: bigint('reimbursed_centavos', { mode: 'number' }),
+		settleAccountId: uuid('settle_account_id').references(() => cashAccounts.id, { onDelete: 'set null' }),
+		closedAt: timestamp('closed_at', { withTimezone: true }),
+		closedBy: uuid('closed_by').references(() => users.id, { onDelete: 'set null' }),
+		cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+		cancelledBy: uuid('cancelled_by').references(() => users.id, { onDelete: 'set null' }),
+		cancelReason: text('cancel_reason')
+	},
+	(t) => [
+		uniqueIndex('purchase_orders_hotel_number_uq').on(t.hotelId, t.number),
+		index('purchase_orders_hotel_status_idx').on(t.hotelId, t.status),
+		// One open advance per buyer: a second can't go out until the first is liquidated.
+		uniqueIndex('purchase_orders_one_advance_per_buyer_uq')
+			.on(t.hotelId, sql`lower(btrim(${t.buyerName}))`)
+			.where(sql`${t.status} = 'cash_out'`),
+		check('purchase_orders_estimate_positive', sql`${t.estimateCentavos} > 0`)
+	]
+);
+
+/**
+ * A receipt the buyer brought back. Mixed Hotel + Dining items split the total by hand
+ * (`hotel + dining = total`); each non-zero share becomes its own expense, paid from the advance.
+ */
+export const purchaseOrderReceipts = pgTable(
+	'purchase_order_receipts',
+	{
+		id: pk(),
+		hotelId: uuid('hotel_id')
+			.notNull()
+			.references(() => hotels.id, { onDelete: 'cascade' }),
+		purchaseOrderId: uuid('purchase_order_id')
+			.notNull()
+			.references(() => purchaseOrders.id, { onDelete: 'cascade' }),
+		/** 1, 2, 3… on its PO — what the item lines' Receipt dropdown shows. */
+		position: integer('position').notNull(),
+		receiptDate: date('receipt_date', { mode: 'string' }).notNull(),
+		vendorId: uuid('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+		receiptNo: text('receipt_no'),
+		totalCentavos: bigint('total_centavos', { mode: 'number' }).notNull(),
+		hotelCentavos: bigint('hotel_centavos', { mode: 'number' }).notNull(),
+		diningCentavos: bigint('dining_centavos', { mode: 'number' }).notNull(),
+		photoUrls: text('photo_urls').array().notNull().default(sql`'{}'::text[]`),
+		hotelExpenseId: uuid('hotel_expense_id').references(() => expenses.id, { onDelete: 'set null' }),
+		diningExpenseId: uuid('dining_expense_id').references(() => expenses.id, { onDelete: 'set null' }),
+		createdAt: createdAt()
+	},
+	(t) => [
+		uniqueIndex('purchase_order_receipts_position_uq').on(t.purchaseOrderId, t.position),
+		check('purchase_order_receipts_split', sql`${t.hotelCentavos} >= 0 and ${t.diningCentavos} >= 0 and ${t.hotelCentavos} + ${t.diningCentavos} = ${t.totalCentavos} and ${t.totalCentavos} > 0`)
+	]
+);
+
+/**
+ * One item on a PO. `plannedQtyMilli` null = bought though it wasn't on the PO (added at
+ * liquidation). `fromShoppingList` false = added by hand to the draft, for Finance to question.
+ * `boughtQtyMilli` is filled on liquidation (0 = not bought).
+ */
+export const purchaseOrderLines = pgTable(
+	'purchase_order_lines',
+	{
+		id: pk(),
+		purchaseOrderId: uuid('purchase_order_id')
+			.notNull()
+			.references(() => purchaseOrders.id, { onDelete: 'cascade' }),
+		itemId: uuid('item_id')
+			.notNull()
+			.references(() => stockItems.id, { onDelete: 'cascade' }),
+		plannedQtyMilli: bigint('planned_qty_milli', { mode: 'number' }),
+		fromShoppingList: boolean('from_shopping_list').notNull().default(false),
+		boughtQtyMilli: bigint('bought_qty_milli', { mode: 'number' }),
+		expiresOn: date('expires_on'),
+		receiptId: uuid('receipt_id').references(() => purchaseOrderReceipts.id, { onDelete: 'set null' })
+	},
+	(t) => [uniqueIndex('purchase_order_lines_item_uq').on(t.purchaseOrderId, t.itemId)]
 );
 
 export type StockItem = typeof stockItems.$inferSelect;
