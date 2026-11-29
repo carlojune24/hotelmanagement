@@ -51,6 +51,24 @@ describe.skipIf(!hasDb)('stock ledger (live DB)', async () => {
 		hotelB = await mkHotel('b');
 	});
 
+	it('withdraws supplies oldest batch first, saying who took them and what for', async () => {
+		const id = await mkItem();
+		await stock.receiveStock({ hotelId: hotelA, itemId: id, qtyMilli: 2000, actor: null });
+		await stock.receiveStock({ hotelId: hotelA, itemId: id, qtyMilli: 5000, actor: null });
+		const w = (takenBy: string, note: string) => stock.withdrawStock({ hotelId: hotelA, itemId: id, qtyMilli: 3000, takenBy, note, actor: null });
+		await expect(w(' ', 'printer')).rejects.toThrow(/who is taking/);
+		await expect(w('Ben', ' ')).rejects.toThrow(/what it is for/);
+		await w(' Ben ', 'Front desk printer');
+
+		const out = (await rows(id)).filter((r) => r.type === 'withdrawal');
+		expect(out.map((r) => [r.qtyMilli, r.takenBy, r.note])).toEqual([
+			[-2000, 'Ben', 'Front desk printer'],
+			[-1000, 'Ben', 'Front desk printer']
+		]);
+		expect(await onHand(id)).toBe(4000);
+		expect((await stock.listMovements(hotelA, { itemId: id }))[0]!.takenBy).toBe('Ben');
+	});
+
 	afterAll(async () => {
 		if (!hotelIds.length) return;
 		await db.delete(s.stockMovements).where(inArray(s.stockMovements.hotelId, hotelIds));

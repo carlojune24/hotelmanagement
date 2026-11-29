@@ -911,6 +911,13 @@
       "when": 1795929590248,
       "tag": "0129_purchase_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1795959462374,
+      "tag": "0130_stock_withdrawal",
+      "breakpoints": true
     }
   ]
 }

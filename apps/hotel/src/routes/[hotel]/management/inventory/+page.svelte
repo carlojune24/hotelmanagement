@@ -56,7 +56,7 @@
 	const fmtDate = (d: string) => dateFmt.format(new Date(`${d}T00:00:00Z`));
 
 	// ---- the one side sheet: waste / correct count (stock comes in through Restock, with its receipt) ----
-	type Mode = 'remove' | 'count';
+	type Mode = 'remove' | 'count' | 'withdraw';
 	let sheet = $state<{ open: boolean; mode: Mode; item: Row | null }>({ open: false, mode: 'remove', item: null });
 	let qty = $state('');
 	let unit = $state('pcs');
@@ -74,9 +74,9 @@
 	/** What the form would move, in thousandths of the base unit, for the live preview. */
 	// bind:value on a number input yields a number, or null once cleared — never count an empty box as 0.
 	const entered = $derived(!item || qty === '' || qty == null ? null : toMilli(Number(qty), unit, item.unit));
-	const after = $derived(!item || entered == null ? null : sheet.mode === 'remove' ? item.onHandMilli - entered : entered);
+	const after = $derived(!item || entered == null ? null : sheet.mode === 'count' ? entered : item.onHandMilli - entered);
 
-	const TITLES: Record<Mode, string> = { remove: 'Record waste', count: 'Correct count' };
+	const TITLES: Record<Mode, string> = { remove: 'Record waste', count: 'Correct count', withdraw: 'Withdraw' };
 
 	$effect(() => {
 		if (form?.error) toast.error(form.error);
@@ -180,6 +180,8 @@
 							<Button variant="outline" class="gap-1.5" href="/{page.params.hotel}/management/purchase-orders/new?item={r.id}" aria-label="Buy {r.name}">
 								<PackagePlusIcon class="size-4" aria-hidden="true" /><span class="hidden sm:inline">Buy</span>
 							</Button>
+						{/if}
+						{#if (data.inventory.canWrite || data.inventory.canWithdraw) && r.isActive}
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger>
 									{#snippet child({ props })}
@@ -189,8 +191,13 @@
 									{/snippet}
 								</DropdownMenu.Trigger>
 								<DropdownMenu.Content align="end">
-									<DropdownMenu.Item onSelect={() => open('remove', r)}>Record waste</DropdownMenu.Item>
-									<DropdownMenu.Item onSelect={() => open('count', r)}>Correct count</DropdownMenu.Item>
+									{#if data.inventory.canWithdraw}
+										<DropdownMenu.Item onSelect={() => open('withdraw', r)}>Withdraw</DropdownMenu.Item>
+									{/if}
+									{#if data.inventory.canWrite}
+										<DropdownMenu.Item onSelect={() => open('remove', r)}>Record waste</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => open('count', r)}>Correct count</DropdownMenu.Item>
+									{/if}
 									<DropdownMenu.Item onSelect={() => goto(`/${page.params.hotel}/management/inventory/movements?item=${r.id}`)}>
 										See movements
 									</DropdownMenu.Item>
@@ -249,7 +256,7 @@
 				<input type="hidden" name="unit" value={unit} />
 
 				<div>
-					<Label for="qty">{sheet.mode === 'count' ? 'Counted on the shelf' : 'Quantity wasted'}</Label>
+					<Label for="qty">{sheet.mode === 'count' ? 'Counted on the shelf' : sheet.mode === 'withdraw' ? 'Quantity taken' : 'Quantity wasted'}</Label>
 					<div class="mt-1 flex gap-2">
 						<Input id="qty" name="qty" bind:value={qty} type="number" min="0" step="any" inputmode="decimal" class="flex-1 tabular-nums" required />
 						<Select.Root type="single" bind:value={unit}>
@@ -273,8 +280,15 @@
 					{/if}
 				{/if}
 
+				{#if sheet.mode === 'withdraw'}
+					<div>
+						<Label for="takenBy">Taken by</Label>
+						<Input id="takenBy" name="takenBy" maxlength={120} required class="mt-1" value={page.data.user?.name ?? ''} autocomplete="off" />
+					</div>
+				{/if}
+
 				<div>
-					<Label for="note">Reason</Label>
+					<Label for="note">{sheet.mode === 'withdraw' ? 'What it is for' : 'Reason'}</Label>
 					<Textarea
 						id="note"
 						name="note"
@@ -282,14 +296,14 @@
 						maxlength={300}
 						required
 						class="mt-1"
-						placeholder={sheet.mode === 'remove' ? 'Spoiled, dropped, expired…' : sheet.mode === 'count' ? 'Monthly count, found extra in storeroom…' : ''}
+						placeholder={sheet.mode === 'remove' ? 'Spoiled, dropped, expired…' : sheet.mode === 'count' ? 'Monthly count, found extra in storeroom…' : 'Front desk printer, Room 204 aircon repair…'}
 					/>
 				</div>
 
 				<div class="mt-auto flex justify-end gap-2 border-t border-border pt-4">
 					<Button type="button" variant="outline" class="" onclick={() => (sheet.open = false)}>Cancel</Button>
 					<Button type="submit" class="" disabled={busy || entered == null || (sheet.mode !== 'count' && entered <= 0)}>
-						{sheet.mode === 'remove' ? 'Record waste' : 'Save count'}
+						{sheet.mode === 'remove' ? 'Record waste' : sheet.mode === 'withdraw' ? 'Withdraw' : 'Save count'}
 					</Button>
 				</div>
 			</form>

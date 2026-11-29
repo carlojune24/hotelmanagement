@@ -191,8 +191,9 @@ export interface DrawDownInput {
 	hotelId: string;
 	itemId: string;
 	qtyMilli: number;
-	type: 'waste' | 'adjust_out' | 'order' | 'checkin_kit';
+	type: 'waste' | 'adjust_out' | 'order' | 'checkin_kit' | 'withdrawal';
 	note: string | null;
+	takenBy?: string | null;
 	actorId: string | null;
 	diningOrderId?: string | null;
 	bookingId?: string | null;
@@ -220,7 +221,8 @@ export async function drawDown(tx: Tx, input: DrawDownInput): Promise<void> {
 		createdBy: input.actorId,
 		diningOrderId: input.diningOrderId ?? null,
 		bookingId: input.bookingId ?? null,
-		countId: input.countId ?? null
+		countId: input.countId ?? null,
+		takenBy: input.takenBy ?? null
 	};
 	let remaining = input.qtyMilli;
 	for (const b of batches) {
@@ -285,6 +287,17 @@ export async function removeStock(
 	await db.transaction((tx) => drawDown(tx, { ...input, note, actorId: input.actor?.id ?? null }));
 }
 
+/** Supplies taken out for use (pens, tape, ink) — counts as usage on the Shopping list, not waste. */
+export async function withdrawStock(input: { hotelId: string; itemId: string; qtyMilli: number; takenBy: string | null; note: string | null; actor: SessionUser | null }): Promise<void> {
+	const takenBy = input.takenBy?.trim() || null;
+	const note = input.note?.trim() || null;
+	if (!takenBy) throw new StockError('Say who is taking it.');
+	if (!note) throw new StockError('Say what it is for.');
+	await db.transaction((tx) =>
+		drawDown(tx, { hotelId: input.hotelId, itemId: input.itemId, qtyMilli: input.qtyMilli, type: 'withdrawal', note, takenBy, actorId: input.actor?.id ?? null })
+	);
+}
+
 export interface StockRow extends StockItem {
 	onHandMilli: number;
 	/** Earliest expiry among batches that still have stock. */
@@ -334,6 +347,7 @@ export async function listMovements(hotelId: string, opts: { itemId?: string; li
 			packBonus: stockMovements.packBonus,
 			packSizeMilli: stockMovements.packSizeMilli,
 			note: stockMovements.note,
+			takenBy: stockMovements.takenBy,
 			createdAt: stockMovements.createdAt,
 			byName: users.name,
 			// On hand right after this movement. Windows run before LIMIT, over the item's whole history,

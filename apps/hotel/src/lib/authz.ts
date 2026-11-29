@@ -85,15 +85,16 @@ export const ROLE_CAPS: Record<MembershipRole, string[]> = {
 		'kitchen:read',
 		// Guest-amenity stock (soap, shampoo) — receive and write off; adding items stays with admin.
 		'inventory:read',
-		'inventory:write'
+		'inventory:write',
+		'inventory:withdraw'
 	],
-	housekeeping: ['housekeeping:*', 'room:read', 'inventory:read', 'inventory:write'],
+	housekeeping: ['housekeeping:*', 'room:read', 'inventory:read', 'inventory:write', 'inventory:withdraw'],
 	// A dining account runs the Dining section end to end: Floor, Orders, Reservations and the guest bill,
 	// plus setting the floor up (areas, tables, QR codes), the menu and add-ons (`dining:manage`).
 	// `dining:shift` is its own till, not the front desk's: the Orders toolbar can only ever open
 	// and close the drawer Finance assigned to dining. No payments module, finance, bookings,
 	// Kitchen or hotel admin.
-	dining: ['dining:read', 'dining:write', 'dining:manage', 'dining:shift', 'dining:sell', 'inventory:read', 'inventory:write'],
+	dining: ['dining:read', 'dining:write', 'dining:manage', 'dining:shift', 'dining:sell', 'inventory:read', 'inventory:write', 'inventory:withdraw'],
 	// A cook sees only the Kitchen module: live board, prep list, sold-out list and history.
 	// No Dining, payments or finance. Station setup (`kitchen:manage`) stays with hotel_admin.
 	kitchen: ['kitchen:read', 'kitchen:write'],
@@ -278,6 +279,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 	{ cap: 'inventory:*', label: 'Everything in Inventory', section: 'Inventory' },
 	{ cap: 'inventory:read', label: 'See stock on hand and the stock movements', section: 'Inventory' },
 	{ cap: 'inventory:write', label: 'Receive stock, record waste and stock corrections', section: 'Inventory' },
+	{ cap: 'inventory:withdraw', label: 'Withdraw supplies for use (pens, tape, ink…)', section: 'Inventory' },
 	{ cap: 'inventory:manage', label: 'Add and edit stock items (name, department, unit, reorder level)', section: 'Inventory' },
 
 	{
