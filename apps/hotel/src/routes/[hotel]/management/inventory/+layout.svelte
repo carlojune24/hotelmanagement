@@ -6,16 +6,18 @@
 	let { data, children }: { data: LayoutData; children: Snippet } = $props();
 	const base = $derived(`/${page.params.hotel}/management/inventory`);
 
+	type Tab = { seg: string; label: string; show?: boolean; href?: string };
 	const tabs = $derived(
-		[
+		([
 			{ seg: '', label: 'Stock' },
-			{ seg: '/restock', label: 'Restock' },
+			{ seg: '', label: 'Purchase orders', href: `/${page.params.hotel}/management/purchase-orders`, show: data.inventory.canWrite },
+			{ seg: '/restock', label: 'Old receipts' },
 			{ seg: '/shopping-list', label: 'Shopping list' },
 			{ seg: '/counts', label: 'Counts' },
 			{ seg: '/movements', label: 'Movements' },
 			{ seg: '/items', label: 'Items', show: data.inventory.canManage },
 			{ seg: '/suppliers', label: 'Suppliers', show: data.inventory.canManage }
-		].filter((t) => t.show === undefined || t.show)
+		] as Tab[]).filter((t) => t.show === undefined || t.show)
 	);
 
 	const active = (seg: string) => {
@@ -29,11 +31,11 @@
 		class="sticky top-0 z-10 flex gap-1 overflow-x-auto border-b border-border bg-surface-2 px-4 py-2 sm:px-6 print:hidden"
 		aria-label="Inventory"
 	>
-		{#each tabs as t (t.seg)}
+		{#each tabs as t (t.label)}
 			<a
-				href={base + t.seg}
-				aria-current={active(t.seg) ? 'page' : undefined}
-				class="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap {active(t.seg)
+				href={t.href ?? base + t.seg}
+				aria-current={!t.href && active(t.seg) ? 'page' : undefined}
+				class="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap {!t.href && active(t.seg)
 					? 'bg-surface text-ink shadow-sm'
 					: 'text-ink-muted hover:text-ink'}"
 			>

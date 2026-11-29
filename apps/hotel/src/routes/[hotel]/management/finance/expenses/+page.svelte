@@ -98,9 +98,9 @@
 
 	{#if showNew}
 		<p class="mb-2 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-ink">
-			Buying stock (food, toiletries, linens)? Encode the receipt in
-			<a class="font-medium underline" href="/{page.params.hotel}/management/inventory/restock/new">Inventory → Restock</a>
-			instead. It adds the items to stock and creates this expense for you, so it is never entered twice.
+			Buying stock (food, toiletries, linens)? It goes through a
+			<a class="font-medium underline" href="/{page.params.hotel}/management/purchase-orders">purchase order</a>
+			instead. Liquidating it adds the items to stock and creates these expenses for you, so they are never entered twice.
 		</p>
 		<form
 			method="POST"

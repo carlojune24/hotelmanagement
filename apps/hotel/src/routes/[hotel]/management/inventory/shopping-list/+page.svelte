@@ -30,7 +30,8 @@
 		if (r.reason === 'runs_out') return `${daysLeftLabel(r.daysLeft)} · runs out ${fmtDate(r.runOutDate!)} · supplier needs ${lead} day${lead === 1 ? '' : 's'}`;
 		return 'At or below its reorder level';
 	}
-	const restockHref = (rows: Row[]) => `${base}/restock/new?${rows.map((r) => `item=${r.id}`).join('&')}`;
+	const poHref = (supplier: string, rows: Row[]) =>
+		`/${page.params.hotel}/management/purchase-orders/new?${[...rows.map((r) => `item=${r.id}`), ...(supplier ? [`vendor=${encodeURIComponent(supplier)}`] : [])].join('&')}`;
 </script>
 
 <svelte:head><title>Shopping list · Inventory</title></svelte:head>
@@ -57,8 +58,8 @@
 						{g.supplier || 'No supplier yet'}<span class="ml-1 font-normal tabular-nums text-ink-muted">{g.rows.length}</span>
 					</h3>
 					{#if data.inventory.canWrite}
-						<Button variant="ghost" size="sm" class="h-9 gap-1.5 print:hidden" href={restockHref(g.rows)}>
-							<PackagePlusIcon class="size-4" aria-hidden="true" />Restock these
+						<Button variant="ghost" size="sm" class="h-9 gap-1.5 print:hidden" href={poHref(g.supplier, g.rows)}>
+							<PackagePlusIcon class="size-4" aria-hidden="true" />Create PO
 						</Button>
 					{/if}
 				</div>

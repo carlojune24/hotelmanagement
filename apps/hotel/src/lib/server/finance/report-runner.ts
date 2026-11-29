@@ -370,7 +370,9 @@ function labelSource(s: string): string {
 				transfer_out: 'Transfer out',
 				owner_contribution: 'Owner contribution',
 				owner_draw: 'Owner draw',
-				adjustment: 'Adjustment'
+				adjustment: 'Adjustment',
+				cash_advance: 'Cash advance out',
+				cash_advance_return: 'Cash advance change returned'
 			} as Record<string, string>
 		)[s] ?? s
 	);

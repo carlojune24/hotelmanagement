@@ -39,6 +39,9 @@
 		{#if data.restock}
 			<a class="underline" href="/{page.params.hotel}/management/inventory/restock/{data.restock.id}">From Inventory restock{data.restock.receiptNo ? ` ${data.restock.receiptNo}` : ''}</a>
 		{/if}
+		{#if data.purchase}
+			<a class="underline" href="/{page.params.hotel}/management/purchase-orders/{data.purchase.id}">From purchase order {data.purchase.code}</a>
+		{/if}
 	</p>
 
 	<dl class="mb-6 grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
