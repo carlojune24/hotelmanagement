@@ -15,7 +15,9 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 			canReceivable: can('receivable:write'),
 			canDayClose: can('dayclose:run'),
 			canAdmin: can('hotel:admin'),
-			canShift: can('shift:write')
+			canShift: can('shift:write'),
+			// Approving POs / handing out their cash — the PO section lives outside Finance, the tab links there.
+			canPo: can('expense:approve') || can('expense:pay')
 		}
 	};
 };

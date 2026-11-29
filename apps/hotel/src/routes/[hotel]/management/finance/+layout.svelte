@@ -6,14 +6,21 @@
 	let { data, children }: { data: LayoutData; children: Snippet } = $props();
 	const base = $derived(`/${page.params.hotel}/management/finance`);
 
+	type Tab = { seg: string; label: string; show?: boolean; href?: string };
 	const tabs = $derived(
-		[
+		([
 			{ seg: '', label: 'Dashboard' },
 			{ seg: '/cash', label: 'Cash' },
 			{
 				seg: '/expenses',
 				label: 'Expenses',
 				show: data.finance.canExpense || data.finance.canWrite
+			},
+			{
+				seg: '/purchase-orders',
+				label: 'Purchase orders',
+				href: `/${page.params.hotel}/management/purchase-orders`,
+				show: data.finance.canPo
 			},
 			{ seg: '/receivables', label: 'City ledger' },
 			{ seg: '/ota', label: 'OTA payouts' },
@@ -25,7 +32,7 @@
 			{ seg: '/paymongo', label: 'PayMongo' },
 			{ seg: '/reconciliation', label: 'Reconciliation' },
 			{ seg: '/settings', label: 'Settings', show: data.finance.canAdmin }
-		].filter((t) => t.show === undefined || t.show)
+		] as Tab[]).filter((t) => t.show === undefined || t.show)
 	);
 
 	const active = (seg: string) => {
@@ -40,8 +47,8 @@
 	>
 		{#each tabs as t (t.seg)}
 			<a
-				href={base + t.seg}
-				class="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap {active(t.seg)
+				href={t.href ?? base + t.seg}
+				class="rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap {!t.href && active(t.seg)
 					? 'bg-surface text-ink shadow-sm'
 					: 'text-ink-muted hover:text-ink'}"
 			>

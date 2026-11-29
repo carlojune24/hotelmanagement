@@ -534,6 +534,35 @@ describe.skipIf(!hasDb)('purchase orders QA (live DB)', async () => {
 		});
 	});
 
+	// ================================================================ drawer with an open cashier shift
+	describe('cash advance from a front-desk drawer during an open shift', () => {
+		it('the shift counts the advance out and the change back in, so the cashier closes at ₱0 variance', async () => {
+			const { openShift, getShiftReconciliation, closeShift } = await import('./finance/shifts');
+			const { recordCashMovement } = await import('./finance/cash');
+			const drawer = (await db.select().from(s.cashAccounts).where(and(eq(s.cashAccounts.hotelId, H), eq(s.cashAccounts.kind, 'cash_drawer'))))[0]!.id;
+			const { shiftId } = await openShift({ hotelId: H, cashAccountId: drawer, businessDate: today, openingFloatCentavos: 0, actor: null });
+			// A cash sale during the shift puts ₱10,000 in the till.
+			await recordCashMovement({ hotelId: H, businessDate: today, direction: 'in', category: 'other_revenue', cashAccountId: drawer, amountCentavos: 1_000_000, shiftId, actor: null });
+
+			const id = await cashOut([[item.soap!, 1_000]], 500_000, drawer); // ₱5,000 out of the till
+			expect((await getShiftReconciliation(H, shiftId))!.expectedCashCentavos).toBe(500_000);
+			await liquidate(id, [rc(425_000)], [ln(item.soap!, 1_000)], 75_000, drawer); // ₱750 change back in
+			const expected = (await getShiftReconciliation(H, shiftId))!.expectedCashCentavos;
+			expect(expected).toBe(575_000);
+			expect(await balance(drawer)).toBe(575_000);
+
+			// A second advance from the till, cancelled: all of it comes back into the same shift.
+			const id2 = await cashOut([[item.soap!, 1_000]], 100_000, drawer);
+			await po.cancelPo({ hotelId: H, id: id2, reason: 'qa', returnAccountId: drawer, actor: null });
+			expect((await getShiftReconciliation(H, shiftId))!.expectedCashCentavos).toBe(575_000);
+
+			// The cashier counts what is really in the till: no shortage, no overage.
+			const { varianceCentavos } = await closeShift({ hotelId: H, shiftId, countedCentavos: await balance(drawer), actor: null });
+			expect(varianceCentavos).toBe(0);
+			await audit();
+		});
+	});
+
 	// ================================================================ cancel
 	describe('cancel', () => {
 		it('from every open state; after the cash went out the whole advance comes back, counted', async () => {
@@ -572,6 +601,21 @@ describe.skipIf(!hasDb)('purchase orders QA (live DB)', async () => {
 			await po.cancelPo({ hotelId: H, id: w, reason: 'qa', returnAccountId: null, actor: null });
 			await po.cancelPo({ hotelId: H, id: co, reason: 'qa', returnAccountId: petty, actor: null });
 			await audit();
+		});
+
+		it('Finance summary: waiting approvals and cash still out, exactly', async () => {
+			const before = await po.purchaseSummary(H);
+			const w = await draft([[item.soap!, 1000]], 12_300);
+			await po.submitPo(H, w, null);
+			const co = await cashOut([[item.soap!, 1000]], 45_600);
+			const mid = await po.purchaseSummary(H);
+			expect([mid.waiting - before.waiting, mid.waitingCentavos - before.waitingCentavos]).toEqual([1, 12_300]);
+			expect([mid.out - before.out, mid.outCentavos - before.outCentavos]).toEqual([1, 45_600]);
+			expect(mid.oldestOut).not.toBeNull();
+			await po.cancelPo({ hotelId: H, id: w, reason: 'qa', returnAccountId: null, actor: null });
+			await po.cancelPo({ hotelId: H, id: co, reason: 'qa', returnAccountId: petty, actor: null });
+			expect(await po.purchaseSummary(H)).toEqual(before);
+			expect((await po.purchaseSummary(OTHER)).out).toBe(0);
 		});
 
 		it('buyer names come back for the picker, newest first, once each', async () => {

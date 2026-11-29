@@ -17,17 +17,20 @@ import type { Actions, PageServerLoad } from './$types';
 const MAX_PHOTOS = 10;
 const PAY_METHODS = ['cash', 'card', 'gcash', 'maya', 'bank_transfer', 'cheque'] as const;
 
+import { purchaseSummary } from '$lib/server/purchase-orders';
+
 export const load: PageServerLoad = async ({ locals, url }) => {
 	requireCap(locals.user, locals.role, 'finance:read');
 	const hotel = locals.hotel!;
 	const today = businessDateFor(hotel.timezone);
 	const f = parseExpenseFilter(url);
 
-	const [rows, categories, vendors, accounts] = await Promise.all([
+	const [rows, categories, vendors, accounts, purchases] = await Promise.all([
 		listExpenses(hotel.id, { ...f, limit: 400 }),
 		listExpenseCategories(hotel.id),
 		listVendors(hotel.id),
-		listCashAccounts(hotel.id)
+		listCashAccounts(hotel.id),
+		purchaseSummary(hotel.id)
 	]);
 
 	return {
@@ -36,6 +39,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		categories,
 		vendors,
 		accounts,
+		// Cash out with buyers on purchase orders: spent money that isn't an expense yet.
+		advancesOut: { count: purchases.out, centavos: purchases.outCentavos },
 		payMethods: PAY_METHODS,
 		filters: { status: f.status ?? '', source: f.source ?? '', from: f.from ?? '', to: f.to ?? '' },
 		totals: {
