@@ -38,16 +38,21 @@ test('picked expense date is kept after the background refresh', async ({ page }
 
 	await form.getByRole('button', { name: 'Save expense' }).click();
 	const row = page.getByRole('row').filter({ hasText: desc });
-	await expect(row).toContainText(picked);
+	// The list shows the date as "Nov 19" over the year.
+	const shown = new Date(`${picked}T00:00:00`);
+	await expect(row).toContainText(shown.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }));
+	await expect(row).toContainText(String(shown.getFullYear()));
 	const [e] = await sql<{ d: string }[]>`
 		select expense_date::text as d from expenses where hotel_id = ${hotelId} and description = ${desc}`;
 	expect(e?.d).toBe(picked);
 
-	// The row opens the expense's full-details page.
-	await row.getByRole('link', { name: 'Details' }).click();
+	// The row's ⋯ menu (and its description) open the expense's full-details page.
+	await row.getByRole('button', { name: `More actions for ${desc}` }).click();
+	await page.getByRole('menuitem', { name: 'Details' }).click();
 	await expect(page).toHaveURL(/\/finance\/expenses\/[0-9a-f-]{36}$/);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(desc);
-	await expect(page.getByText('Pay vendor')).toBeVisible();
 	await expect(page.getByText('₱5.00').first()).toBeVisible();
-	await expect(page.getByText('No receipt photo attached.')).toBeVisible();
+	await expect(page.getByText('Input VAT')).toHaveCount(0);
+	await expect(page.getByText('No receipt photo attached')).toBeVisible();
+	await expect(page.getByText('Not paid yet').first()).toBeVisible();
 });

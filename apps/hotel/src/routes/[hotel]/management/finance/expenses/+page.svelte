@@ -8,6 +8,12 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import * as Table from '$lib/components/ui/table/index.js';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+	import { goto } from '$app/navigation';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import BanIcon from '@lucide/svelte/icons/ban';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PrinterIcon from '@lucide/svelte/icons/printer';
 	import VendorCombobox from '$lib/components/staff/vendor-combobox.svelte';
@@ -216,68 +222,112 @@
 	</form>
 	</div>
 
-	<div class="overflow-x-auto rounded-xl border border-border">
+	{#snippet actions(r: (typeof data.rows)[number])}
+		<div class="flex items-center justify-end gap-1.5">
+			{#if r.status === 'draft' && data.finance.canExpense}
+				<form method="POST" action="?/approve" use:enhance>
+					<input type="hidden" name="id" value={r.id} />
+					<Button type="submit" size="sm" variant="outline" class="h-7 px-2.5 text-xs">Approve</Button>
+				</form>
+			{/if}
+			{#if (r.status === 'approved' || r.status === 'draft') && data.finance.canExpense}
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					class="h-7 px-2.5 text-xs"
+					aria-expanded={payingId === r.id}
+					onclick={() => { payingId = payingId === r.id ? null : r.id; paidOn = data.today; }}
+				>
+					Pay
+				</Button>
+			{/if}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} variant="ghost" size="icon" class="size-7" aria-label="More actions for {r.description}">
+							<EllipsisIcon class="size-4" />
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end" class="w-40">
+					<DropdownMenu.Item onSelect={() => goto(`${listPath}/${r.id}`)}>
+						<FileTextIcon />Details
+					</DropdownMenu.Item>
+					{#if r.status !== 'void' && r.status !== 'paid' && data.finance.canExpense}
+						<DropdownMenu.Separator />
+						<DropdownMenu.Item variant="destructive" onSelect={() => (document.getElementById(`void-${r.id}`) as HTMLFormElement | null)?.requestSubmit()}>
+							<BanIcon />Void
+						</DropdownMenu.Item>
+					{/if}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+			{#if r.status !== 'void' && r.status !== 'paid' && data.finance.canExpense}
+				<form id="void-{r.id}" method="POST" action="?/void" use:enhance class="hidden">
+					<input type="hidden" name="id" value={r.id} />
+					<input type="hidden" name="reason" value="Voided from list" />
+				</form>
+			{/if}
+		</div>
+	{/snippet}
+	{#snippet receipt(r: (typeof data.rows)[number])}
+		{#if r.attachmentUrls.length}
+			{@const n = r.attachmentUrls.length}
+			<a
+				href="{listPath}/{r.id}"
+				class="inline-flex items-center gap-1 text-xs tabular-nums text-ink-muted hover:text-ink"
+				aria-label="{n} receipt photo{n === 1 ? '' : 's'}"
+			>
+				<PaperclipIcon class="size-3.5" aria-hidden="true" />{n}
+			</a>
+		{:else}
+			<span class="text-xs text-ink-muted">—</span>
+		{/if}
+	{/snippet}
+
+	<div class="overflow-hidden rounded-xl border border-border">
 		<Table.Root>
 			<Table.Header>
 				<Table.Row>
-					<Table.Head>Date</Table.Head>
-					<Table.Head>For</Table.Head>
-					<Table.Head>Category / vendor</Table.Head>
-					<Table.Head>Description</Table.Head>
-					<Table.Head class="text-right">Gross</Table.Head>
-					<Table.Head class="text-right">Input VAT</Table.Head>
-					<Table.Head>Status</Table.Head>
-					<Table.Head></Table.Head>
+					<Table.Head class="w-20">Date</Table.Head>
+					<Table.Head>Expense</Table.Head>
+					<Table.Head class="hidden w-20 sm:table-cell">Receipt</Table.Head>
+					<Table.Head class="w-32 text-right">Amount</Table.Head>
+					<Table.Head class="hidden w-24 sm:table-cell">Status</Table.Head>
+					<Table.Head class="hidden sm:table-cell"><span class="sr-only">Actions</span></Table.Head>
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
 				{#each data.rows as r (r.id)}
+					{@const d = new Date(`${r.expenseDate}T00:00:00`)}
 					<Table.Row>
-						<Table.Cell class="whitespace-nowrap text-ink-muted">{r.expenseDate}</Table.Cell>
-						<Table.Cell>
-							<span class="rounded px-1.5 py-0.5 text-[11px] font-medium {r.source === 'dining' ? 'bg-warning/20 text-ink' : 'bg-brand/10 text-brand'}">{r.source === 'dining' ? 'Dining' : 'Hotel'}</span>
+						<Table.Cell class="align-top tabular-nums">
+							<span class="block text-ink">{d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}</span>
+							<span class="block text-xs text-ink-muted">{d.getFullYear()}</span>
 						</Table.Cell>
-						<Table.Cell class="text-ink">
-							{r.categoryName}
-							{#if r.vendorName}<span class="block text-xs text-ink-muted">{r.vendorName}</span>{/if}
+						<Table.Cell class="min-w-[10rem] align-top whitespace-normal">
+							<a href="{listPath}/{r.id}" title={r.description} class="line-clamp-2 font-medium break-words text-ink underline-offset-2 hover:underline">{r.description}</a>
+							<p class="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-muted">
+								<span class="rounded px-1.5 py-px text-[11px] font-medium {r.source === 'dining' ? 'bg-warning/20 text-ink' : 'bg-brand/10 text-brand'}">{r.source === 'dining' ? 'Dining' : 'Hotel'}</span>
+								<span>{r.categoryName}</span>
+								{#if r.vendorName}<span>· {r.vendorName}</span>{/if}
+								{#if r.vendorInvoiceNo}<span>· OR {r.vendorInvoiceNo}</span>{/if}
+							</p>
+							<!-- Phone: receipt, status and actions fold in here so nothing scrolls sideways. -->
+							<div class="mt-2 flex flex-wrap items-center gap-2 sm:hidden">
+								<Badge variant="outline" class={statusClass[r.status]}>{r.status}</Badge>
+								{#if r.attachmentUrls.length}{@render receipt(r)}{/if}
+								<div class="ml-auto">{@render actions(r)}</div>
+							</div>
 						</Table.Cell>
-						<Table.Cell class="max-w-[16rem] text-ink-muted">
-							<a href="{listPath}/{r.id}" class="hover:text-ink hover:underline underline-offset-2">{r.description}</a>
-							{#if r.vendorInvoiceNo}<span class="block text-xs">#{r.vendorInvoiceNo}</span>{/if}
-							{#if r.attachmentUrls.length === 1}<a href={r.attachmentUrls[0]} target="_blank" class="text-xs underline underline-offset-2">receipt</a>{:else if r.attachmentUrls.length > 1}<a href="{listPath}/{r.id}" class="text-xs underline underline-offset-2">receipts ({r.attachmentUrls.length})</a>{/if}
-						</Table.Cell>
-						<Table.Cell class="text-right tabular-nums text-ink">{peso(r.grossCentavos)}</Table.Cell>
-						<Table.Cell class="text-right tabular-nums text-ink-muted">{r.inputVatCentavos ? peso(r.inputVatCentavos) : '—'}</Table.Cell>
-						<Table.Cell><Badge variant="outline" class={statusClass[r.status]}>{r.status}</Badge></Table.Cell>
-						<Table.Cell class="text-right whitespace-nowrap">
-							<a href="{listPath}/{r.id}" class="text-xs text-ink underline underline-offset-2">Details</a>
-							{#if r.status === 'draft' && data.finance.canExpense}
-								<form method="POST" action="?/approve" use:enhance class="inline">
-									<input type="hidden" name="id" value={r.id} />
-									<button class="ml-2 text-xs text-brand underline underline-offset-2">Approve</button>
-								</form>
-							{/if}
-							{#if (r.status === 'approved' || r.status === 'draft') && data.finance.canExpense}
-								<button
-									type="button"
-									onclick={() => { payingId = payingId === r.id ? null : r.id; paidOn = data.today; }}
-									class="ml-2 text-xs text-ok underline underline-offset-2"
-								>
-									Pay
-								</button>
-							{/if}
-							{#if r.status !== 'void' && r.status !== 'paid' && data.finance.canExpense}
-								<form method="POST" action="?/void" use:enhance class="inline">
-									<input type="hidden" name="id" value={r.id} />
-									<input type="hidden" name="reason" value="Voided from list" />
-									<button class="ml-2 text-xs text-ink-muted underline underline-offset-2 hover:text-danger">Void</button>
-								</form>
-							{/if}
-						</Table.Cell>
+						<Table.Cell class="hidden align-top sm:table-cell">{@render receipt(r)}</Table.Cell>
+						<Table.Cell class="align-top text-right font-medium tabular-nums {r.status === 'void' ? 'text-ink-muted line-through' : 'text-ink'}">{peso(r.grossCentavos)}</Table.Cell>
+						<Table.Cell class="hidden align-top sm:table-cell"><Badge variant="outline" class={statusClass[r.status]}>{r.status}</Badge></Table.Cell>
+						<Table.Cell class="hidden align-top sm:table-cell">{@render actions(r)}</Table.Cell>
 					</Table.Row>
 					{#if payingId === r.id}
 						<Table.Row>
-							<Table.Cell colspan={8} class="bg-surface-2">
+							<Table.Cell colspan={6} class="bg-surface-2 whitespace-normal">
 								<form method="POST" action="?/pay" use:enhance class="flex flex-wrap items-end gap-2">
 									<input type="hidden" name="id" value={r.id} />
 									<div>
@@ -303,12 +353,19 @@
 						</Table.Row>
 					{/if}
 				{:else}
-					<Table.Row><Table.Cell colspan={8} class="py-6 text-center text-ink-muted">No expenses.</Table.Cell></Table.Row>
+					<Table.Row><Table.Cell colspan={6} class="py-6 text-center text-ink-muted">No expenses.</Table.Cell></Table.Row>
 				{/each}
 			</Table.Body>
+			{#if data.rows.length}
+				<Table.Footer>
+					<Table.Row>
+						<Table.Cell class="text-xs text-ink-muted sm:hidden" colspan={2}>{data.rows.length} expense{data.rows.length === 1 ? '' : 's'} shown</Table.Cell>
+						<Table.Cell class="hidden text-xs text-ink-muted sm:table-cell" colspan={3}>{data.rows.length} expense{data.rows.length === 1 ? '' : 's'} shown</Table.Cell>
+						<Table.Cell class="text-right font-semibold tabular-nums text-ink">{peso(data.totals.gross)}</Table.Cell>
+						<Table.Cell class="hidden sm:table-cell" colspan={2}></Table.Cell>
+					</Table.Row>
+				</Table.Footer>
+			{/if}
 		</Table.Root>
 	</div>
-	<p class="mt-2 text-right text-xs text-ink-muted">
-		Shown: {peso(data.totals.gross)} gross · {peso(data.totals.vat)} input VAT
-	</p>
 </div>

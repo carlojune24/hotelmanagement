@@ -314,7 +314,17 @@ test('cancel after the cash went out takes the whole advance back; the list filt
 	await shot(page, '12a-finance-dashboard');
 	await page.goto(`/${SLUG}/management/finance/expenses`, { waitUntil: 'networkidle' });
 	await expect(page.getByText('₱600.00 is out in 1 purchase-order cash advance.')).toBeVisible();
+	// The list reads as a ledger: no VAT column, the amount clear of the description, no sideways scroll.
+	await expect(page.getByText('Input VAT')).toHaveCount(0);
+	await expect(page.getByRole('link', { name: /receipt photos?$/ }).first()).toBeVisible();
+	// The table itself never scrolls sideways (the staff shell's own width at 1280 is a separate matter).
+	const tableBox = page.locator('[data-slot="table-container"]').first();
+	expect(await tableBox.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 	await shot(page, '12b-finance-expenses');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await noSideScroll(page);
+	await shot(page, '12c-finance-expenses-mobile');
+	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.getByRole('link', { name: 'See them' }).click();
 	await expect(page.getByText('held by Maria')).toBeVisible();
 	await page.getByText('held by Maria').click();
