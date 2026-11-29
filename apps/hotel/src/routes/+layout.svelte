@@ -7,5 +7,5 @@
 </script>
 
 <ModeWatcher />
-<Toaster richColors closeButton />
+<Toaster richColors closeButton class="print:hidden" />
 {@render children()}

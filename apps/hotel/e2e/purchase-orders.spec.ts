@@ -83,6 +83,9 @@ test('shopping list → PO with an off-list item → submitted', async ({ page }
 	poId = page.url().split('/').pop()!;
 	await expect(page.locator('[aria-current="step"]')).toContainText('Waiting for approval');
 	await expect(page.getByText('1 of them not on the shopping list')).toBeVisible();
+	// Nothing prints before Finance approves: no button, and the print page itself refuses.
+	await expect(page.getByRole('link', { name: /Print/ })).toHaveCount(0);
+	expect((await page.request.get(`/${SLUG}/print/purchase-order/${poId}`)).status()).toBe(409);
 	await shot(page, '04-waiting');
 });
 
@@ -106,9 +109,16 @@ test('Finance rejects with a reason; Inventory sees it, fixes and resubmits; Fin
 	await page.getByRole('button', { name: 'Approve', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Hand out the cash' })).toBeVisible();
 	expect((await sql`select count(*)::int n from purchase_order_lines where purchase_order_id = ${poId}`)[0]!.n).toBe(3);
-	await page.emulateMedia({ media: 'print' });
-	await shot(page, '06-approved-print');
-	await page.emulateMedia({ media: 'screen' });
+	// Approved: the buyer's list opens on its own print page (no sidebar, A4).
+	const [sheetPage] = await Promise.all([page.waitForEvent('popup'), page.getByRole('link', { name: "Print buyer's list" }).click()]);
+	await sheetPage.waitForLoadState('networkidle');
+	const sheet = sheetPage.getByRole('article', { name: "Buyer's list" });
+	await expect(sheet.getByRole('heading', { name: /^Purchase order PO-\d+$/ })).toBeVisible();
+	await expect(sheet.locator('tbody tr')).toHaveCount(3);
+	await expect(sheet).toContainText('Cash received by (buyer)');
+	await sheetPage.emulateMedia({ media: 'print' });
+	await sheetPage.screenshot({ path: 'test-results/po-06-approved-print.png', fullPage: true });
+	await sheetPage.close();
 });
 
 test('hand out the cash: not enough in the account is caught; then ₱5,000 to Juan', async ({ page }) => {
@@ -125,6 +135,13 @@ test('hand out the cash: not enough in the account is caught; then ₱5,000 to J
 	await handOver.click();
 	await expect(page.getByRole('heading', { name: 'Settle the advance' })).toBeVisible();
 	expect(await balance('petty_cash')).toBe(before - 500_000);
+	const sheetPage = await page.context().newPage();
+	await sheetPage.goto(`/${SLUG}/print/purchase-order/${poId}`, { waitUntil: 'networkidle' });
+	await expect(sheetPage.getByRole('article', { name: "Buyer's list" })).toContainText('Juan');
+	await expect(sheetPage.getByRole('article', { name: "Buyer's list" })).toContainText('₱5,000.00');
+	await sheetPage.emulateMedia({ media: 'print' });
+	await sheetPage.screenshot({ path: 'test-results/po-07-cash-out-print.png', fullPage: true });
+	await sheetPage.close();
 	await shot(page, '07-cash-out');
 });
 
