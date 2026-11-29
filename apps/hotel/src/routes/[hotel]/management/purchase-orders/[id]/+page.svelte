@@ -28,6 +28,8 @@
 	const when = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 	const fmt = (d: Date | string | null) => (d ? when.format(new Date(d)) : '');
 	const days = $derived(daysOut(po.releasedAt));
+	// Only an approved list goes to the market: nothing prints before Finance says yes.
+	const printable = $derived(status === 'approved' || status === 'cash_out' || status === 'closed');
 	const tone = $derived(advanceTone(days));
 	const today = new Date().toISOString().slice(0, 10);
 	const accountName = (id: string) => data.accounts.find((a) => a.id === id)?.name ?? 'Pick an account';
@@ -162,7 +164,7 @@
 
 <div class="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
 	<div class="max-w-4xl">
-		<a href={base} class="text-sm text-ink-muted hover:text-ink print:hidden">← Purchase orders</a>
+		<a href={base} class="text-sm text-ink-muted hover:text-ink">← Purchase orders</a>
 		<div class="mt-2 flex flex-wrap items-start justify-between gap-3">
 			<div>
 				<h1 class="text-base font-semibold text-ink"><span class="tabular-nums">{data.code}</span> · {data.vendor ?? 'Any supplier'}</h1>
@@ -172,7 +174,9 @@
 					{#if po.approvedAt}· approved by {data.approvedByName ?? 'Finance'} {fmt(po.approvedAt)}{/if}
 				</p>
 			</div>
-			<Button variant="outline" class="print:hidden" onclick={() => window.print()}><PrinterIcon class="size-4" />Print</Button>
+			{#if printable}
+				<Button variant="outline" href="/{page.params.hotel}/print/purchase-order/{po.id}" target="_blank" rel="noopener"><PrinterIcon class="size-4" />Print buyer's list</Button>
+			{/if}
 		</div>
 
 		<!-- Status rail -->
