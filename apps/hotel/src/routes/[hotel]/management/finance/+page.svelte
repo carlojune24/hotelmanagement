@@ -7,11 +7,14 @@
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import NetCashChart from '$lib/components/finance/net-cash-chart.svelte';
 	import { RANGE_PRESETS, matchPreset, resolveRange } from '$lib/finance-range';
+	import { advanceTone, daysOut } from '$lib/purchase-orders';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const base = $derived(`/${page.params.hotel}/management/finance`);
 	const peso = (c: number) => `₱${(c / 100).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
+	const advDays = $derived(daysOut(data.purchases.oldestOut));
+	const advTone = $derived(data.purchases.out ? advanceTone(advDays) : 'ok');
 	const signed = (c: number) =>
 		`${c > 0 ? '+' : c < 0 ? '−' : ''}₱${(Math.abs(c) / 100).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
 	const humanize = (s: string) =>
@@ -360,6 +363,25 @@
 					<span class="text-ink-muted">Open cashier shifts</span>
 					<span class="text-ink">{data.openShifts.length}</span>
 				</a>
+				{#if data.finance.canPo}
+					<a
+						href="/{page.params.hotel}/management/purchase-orders?show=submitted"
+						class="flex items-center justify-between px-4 py-2.5 hover:bg-surface-2"
+					>
+						<span class="text-ink-muted">Purchase orders waiting for approval</span>
+						<span class="text-ink">{data.purchases.waiting} · {peso(data.purchases.waitingCentavos)}</span>
+					</a>
+					<a
+						href="/{page.params.hotel}/management/purchase-orders?show=cash_out"
+						class="flex items-center justify-between px-4 py-2.5 hover:bg-surface-2"
+					>
+						<span class="text-ink-muted">Cash advances still out with buyers</span>
+						<span class="flex items-center gap-1.5 {advTone === 'red' ? 'text-danger' : 'text-ink'}">
+							{#if advTone !== 'ok'}<span class="size-1.5 rounded-full {advTone === 'red' ? 'bg-danger' : 'bg-warning'}" aria-hidden="true"></span>{/if}
+							{data.purchases.out} · {peso(data.purchases.outCentavos)}{data.purchases.oldestOut ? ` · oldest ${advDays === 0 ? 'today' : `${advDays} day${advDays === 1 ? '' : 's'}`}` : ''}
+						</span>
+					</a>
+				{/if}
 			</div>
 		</section>
 	</div>

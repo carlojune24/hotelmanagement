@@ -19,6 +19,7 @@ import {
 import { listReceivables } from '$lib/server/finance/receivables';
 import { listShifts } from '$lib/server/finance/shifts';
 import { listExpenses } from '$lib/server/finance/expenses';
+import { purchaseSummary } from '$lib/server/purchase-orders';
 import { addDays, rangeLabel, sanitizeRange } from '$lib/finance-range';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -43,7 +44,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		receivablesActive,
 		shifts,
 		dayClose,
-		todaySnap
+		todaySnap,
+		purchases
 	] = await Promise.all([
 		getCashPosition(hotel.id), // balances as of now — range-independent
 		cashflowReport(hotel.id, from, to),
@@ -55,7 +57,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		listReceivables(hotel.id, { status: 'active' }),
 		listShifts(hotel.id, 100),
 		getDayCloseStatus(hotel.id, today),
-		daySnapshot(hotel.id, today)
+		daySnapshot(hotel.id, today),
+		purchaseSummary(hotel.id)
 	]);
 
 	// Dense per-day series for the chart (fill the days with no movement).
@@ -90,7 +93,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		draftExpenseTotalCentavos: drafts.reduce((s, e) => s + e.grossCentavos, 0),
 		openShifts: shifts.filter((s) => s.status === 'open'),
 		dayClose,
-		todayNetCentavos: todaySnap.netCentavos
+		todayNetCentavos: todaySnap.netCentavos,
+		purchases
 	};
 };
 

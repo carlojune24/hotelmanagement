@@ -253,7 +253,15 @@ test('cancel after the cash went out takes the whole advance back; the list filt
 	await expect(page.getByRole('heading', { name: 'Settle the advance' })).toBeVisible();
 	expect(await balance('petty_cash')).toBe(before - 60_000);
 
-	await page.goto(`/${SLUG}/management/purchase-orders?show=cash_out`, { waitUntil: 'networkidle' });
+	// Finance sees it from its own section: the tab, the dashboard, and a note on Expenses.
+	await page.goto(`/${SLUG}/management/finance`, { waitUntil: 'networkidle' });
+	await expect(page.getByRole('link', { name: 'Purchase orders', exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('link', { name: /Cash advances still out with buyers\s*1 · ₱600\.00/ })).toBeVisible();
+	await shot(page, '12a-finance-dashboard');
+	await page.goto(`/${SLUG}/management/finance/expenses`, { waitUntil: 'networkidle' });
+	await expect(page.getByText('₱600.00 is out in 1 purchase-order cash advance.')).toBeVisible();
+	await shot(page, '12b-finance-expenses');
+	await page.getByRole('link', { name: 'See them' }).click();
 	await expect(page.getByText('held by Maria')).toBeVisible();
 	await page.getByText('held by Maria').click();
 	await page.getByText('Cancel this purchase order').click();

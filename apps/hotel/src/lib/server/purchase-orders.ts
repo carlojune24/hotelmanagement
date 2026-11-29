@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db/index';
 import {
 	cashAccounts,
+	cashierShifts,
 	chartOfAccounts,
 	expenseCategories,
 	expenses,
@@ -154,6 +155,20 @@ async function categoryFor(tx: Tx, hotelId: string, dept: Department) {
 
 async function hotelToday(hotelId: string): Promise<string> {
 	return businessDateFor(await hotelTimezone(hotelId));
+}
+
+/**
+ * A drawer with an open cashier shift: PO cash in or out of it must be tagged with that shift (and its
+ * business date), or the shift's expected cash ignores it and the cashier is counted short or over.
+ * Locked so the shift can't close mid-movement.
+ */
+async function openShiftOn(tx: Tx, hotelId: string, accountId: string, today: string) {
+	const [shift] = await tx
+		.select({ id: cashierShifts.id, businessDate: cashierShifts.businessDate })
+		.from(cashierShifts)
+		.where(and(eq(cashierShifts.hotelId, hotelId), eq(cashierShifts.cashAccountId, accountId), eq(cashierShifts.status, 'open')))
+		.for('update');
+	return { shiftId: shift?.id ?? null, businessDate: shift?.businessDate ?? today };
 }
 
 function isUniqueViolation(e: unknown): boolean {
@@ -319,7 +334,7 @@ export async function releaseCash(input: {
 			await recordCashMovement(
 				{
 					hotelId: input.hotelId,
-					businessDate: today,
+					...(await openShiftOn(tx, input.hotelId, input.accountId, today)),
 					direction: 'out',
 					category: 'cash_advance',
 					cashAccountId: input.accountId,
@@ -562,7 +577,7 @@ export async function liquidatePo(input: LiquidateInput): Promise<void> {
 			recordCashMovement(
 				{
 					hotelId: input.hotelId,
-					businessDate: today,
+					...(await openShiftOn(tx, input.hotelId, input.settleAccountId!, today)),
 					direction,
 					category: direction === 'in' ? 'cash_advance_return' : 'cash_advance',
 					cashAccountId: input.settleAccountId!,
@@ -623,7 +638,7 @@ export async function cancelPo(input: { hotelId: string; id: string; reason: str
 			await recordCashMovement(
 				{
 					hotelId: input.hotelId,
-					businessDate: today,
+					...(await openShiftOn(tx, input.hotelId, input.returnAccountId, today)),
 					direction: 'in',
 					category: 'cash_advance_return',
 					cashAccountId: input.returnAccountId,
@@ -766,6 +781,27 @@ export async function countPurchaseAttention(hotelId: string, can: { approve: bo
 		.from(purchaseOrders)
 		.where(and(eq(purchaseOrders.hotelId, hotelId), inArray(purchaseOrders.status, ['submitted', 'cash_out'])));
 	return (can.approve ? Number(r?.waiting ?? 0) : 0) + (can.watchAdvances ? Number(r?.overdue ?? 0) : 0);
+}
+
+/** For Finance: POs waiting for approval, and cash still out with buyers (not expenses until liquidated). */
+export async function purchaseSummary(hotelId: string) {
+	const [r] = await db
+		.select({
+			waiting: sql<number>`count(*) filter (where ${purchaseOrders.status} = 'submitted')::int`,
+			waitingCentavos: sql<number>`coalesce(sum(${purchaseOrders.estimateCentavos}) filter (where ${purchaseOrders.status} = 'submitted'), 0)::bigint`,
+			out: sql<number>`count(*) filter (where ${purchaseOrders.status} = 'cash_out')::int`,
+			outCentavos: sql<number>`coalesce(sum(${purchaseOrders.advanceCentavos}) filter (where ${purchaseOrders.status} = 'cash_out'), 0)::bigint`,
+			oldestOut: sql<string | null>`min(${purchaseOrders.releasedAt}) filter (where ${purchaseOrders.status} = 'cash_out')`
+		})
+		.from(purchaseOrders)
+		.where(and(eq(purchaseOrders.hotelId, hotelId), inArray(purchaseOrders.status, ['submitted', 'cash_out'])));
+	return {
+		waiting: Number(r?.waiting ?? 0),
+		waitingCentavos: Number(r?.waitingCentavos ?? 0),
+		out: Number(r?.out ?? 0),
+		outCentavos: Number(r?.outCentavos ?? 0),
+		oldestOut: r?.oldestOut ? new Date(r.oldestOut).toISOString() : null
+	};
 }
 
 /** The PO an expense came from, if any — Finance links back, and voiding it alone is refused. */

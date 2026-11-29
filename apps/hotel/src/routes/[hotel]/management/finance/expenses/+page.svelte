@@ -96,6 +96,14 @@
 		</div>
 	</div>
 
+	{#if data.advancesOut.count}
+		<p class="mb-4 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-ink">
+			<span class="font-medium tabular-nums">{peso(data.advancesOut.centavos)}</span> is out in {data.advancesOut.count} purchase-order cash advance{data.advancesOut.count === 1 ? '' : 's'}.
+			It becomes expenses here when liquidated.
+			{#if data.finance.canPo}<a class="underline" href="/{page.params.hotel}/management/purchase-orders?show=cash_out">See them</a>{/if}
+		</p>
+	{/if}
+
 	{#if showNew}
 		<p class="mb-2 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-ink">
 			Buying stock (food, toiletries, linens)? It goes through a
