@@ -97,7 +97,7 @@ test('Finance rejects with a reason; Inventory sees it, fixes and resubmits; Fin
 	expect((await sql`select status from purchase_orders where id = ${poId}`)[0]!.status).toBe('submitted');
 	await page.locator('#po-reject').fill('Garlic is not needed this week');
 	await page.getByRole('button', { name: 'Reject', exact: true }).click();
-	await expect(page.getByText('Garlic is not needed this week')).toBeVisible();
+	await expect(page.getByRole('strong').getByText('Garlic is not needed this week')).toBeVisible();
 	await expect(page.locator('[aria-current="step"]')).toContainText('Draft');
 	await shot(page, '05-rejected');
 	// Remove garlic (wherever it sits) and resubmit.
@@ -162,7 +162,7 @@ test('a second PO to the same buyer is refused while Juan still holds the first'
 	await page.getByText('Cancel this purchase order').click();
 	await page.locator('#po-cancel-reason').fill('QA: duplicate');
 	await page.getByRole('button', { name: 'Cancel purchase order' }).click();
-	await expect(page.getByText(/^Cancelled .*QA: duplicate/)).toBeVisible();
+	await expect(page.getByRole('paragraph').getByText(/^Cancelled .*QA: duplicate/)).toBeVisible();
 });
 
 test('liquidate: two stores, a mixed receipt, an item not on the PO, wrong change then right change', async ({ page }) => {
@@ -229,13 +229,67 @@ test('liquidate: two stores, a mixed receipt, an item not on the PO, wrong chang
 	]);
 	await shot(page, '10-closed');
 
-	// The closed PO shows its receipts and photos; an expense opens and links back.
+	// The closed PO shows its receipts and photos; each expense is linked from the receipts and the money trail.
 	await expect(page.locator('img[alt^="Receipt #2"]')).toHaveCount(2);
-	await expect(page.getByRole('link', { name: 'Dining expense' })).toHaveCount(2);
-	await expect(page.getByRole('link', { name: 'Hotel expense' })).toHaveCount(1);
-	await page.getByRole('link', { name: 'Hotel expense' }).click();
+	await expect(page.getByRole('link', { name: 'Dining expense' })).toHaveCount(4);
+	await expect(page.getByRole('link', { name: 'Hotel expense' })).toHaveCount(2);
+
+	// Figures, money trail (advance → receipts → change, buyer ends holding nothing) and activity.
+	await expect(page.getByText('Spent vs estimate')).toBeVisible();
+	await expect(page.getByText('under the estimate')).toBeVisible();
+	const trail = page.locator('section[aria-labelledby="po-trail"]');
+	await expect(trail.getByText('Cash advance handed to Juan')).toBeVisible();
+	await expect(trail.getByText(/^Receipt #1 · Puregold: ₱2,850\.00 spent$/)).toBeVisible();
+	await expect(trail.getByText(/^Receipt #2 · Aling Nena: ₱1,400\.00 spent$/)).toBeVisible();
+	await expect(trail.getByText('Cash returned by Juan')).toBeVisible();
+	await expect(trail.getByText('Settled')).toBeVisible();
+	const activity = page.locator('section[aria-labelledby="po-activity"]');
+	for (const a of ['Drafted the purchase order', 'Rejected the purchase order', 'Approved the purchase order', 'Handed out the cash advance', 'Liquidated and closed the purchase order'])
+		await expect(activity.getByText(a, { exact: true })).toBeVisible();
+	// Receipt photos: equal tiles whatever the photo's shape, and a viewer that steps through them.
+	const tiles = page.getByRole('button', { name: /^View Receipt #2 photo/ });
+	await expect(tiles).toHaveCount(2);
+	const [a, b] = [await tiles.nth(0).boundingBox(), await tiles.nth(1).boundingBox()];
+	expect([a!.width, a!.height]).toEqual([b!.width, b!.height]);
+	expect(a!.height).toBeGreaterThan(a!.width);
+	await tiles.first().click();
+	const viewer = page.getByRole('dialog');
+	await expect(viewer.getByText('Photo 1 of 2')).toBeVisible();
+	await viewer.getByRole('button', { name: 'Next' }).click();
+	await expect(viewer.getByText('Photo 2 of 2')).toBeVisible();
+	await page.keyboard.press('ArrowRight');
+	await expect(viewer.getByText('Photo 1 of 2')).toBeVisible();
+	await expect(viewer.getByRole('link', { name: 'Open full size' })).toHaveAttribute('href', /\/uploads\//);
+	await shot(page, '10a-photo-viewer');
+	await page.keyboard.press('Escape');
+	await expect(viewer).toHaveCount(0);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await noSideScroll(page);
+	await shot(page, '10b-closed-mobile');
+	await page.setViewportSize({ width: 1280, height: 900 });
+
+	// The expense: one amount (no VAT), where it came from, the PO's money trail with its own row marked.
+	await page.getByRole('link', { name: 'Hotel expense' }).first().click();
 	await expect(page.getByRole('link', { name: /^From purchase order PO-\d+$/ })).toBeVisible();
+	await expect(page.getByText('Input VAT')).toHaveCount(0);
+	await expect(page.getByText('Withholding')).toHaveCount(0);
+	await expect(page.getByText('₱750.00', { exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Came from' })).toBeVisible();
+	await expect(page.getByText('this expense')).toBeVisible();
+	await expect(page.getByText('Recorded the expense').first()).toBeVisible();
+	// The receipt rides beside the record on a desktop.
+	const [facts, rail] = [await page.getByTestId('expense-facts').boundingBox(), await page.getByTestId('receipt-rail').boundingBox()];
+	expect(rail!.x).toBeGreaterThanOrEqual(facts!.x + facts!.width);
+	await expect(page.getByText(/from Juan's cash advance/)).toBeVisible();
+	await page.getByRole('button', { name: /^View Receipt for/ }).first().click();
+	await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+	await page.keyboard.press('Escape');
 	await shot(page, '11-expense');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await noSideScroll(page);
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.getByRole('link', { name: 'Stock' }).first().click();
+	await page.waitForURL(/\/inventory\/movements\?item=/);
 });
 
 test('cancel after the cash went out takes the whole advance back; the list filters agree', async ({ page }) => {

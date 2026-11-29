@@ -10,6 +10,7 @@ import {
 	getPurchaseOrder,
 	liquidatePo,
 	listBuyerNames,
+	purchaseTrail,
 	PurchaseError,
 	rejectPo,
 	releaseCash,
@@ -31,10 +32,11 @@ export const load: PageServerLoad = async ({ locals, params, parent }) => {
 	const status = found.po.status;
 	const editing = status === 'draft' && poCaps.canDraft;
 	const needsCash = poCaps.canPay && (status === 'approved' || status === 'cash_out');
-	const [form, accounts, buyers] = await Promise.all([
+	const [form, accounts, buyers, trail] = await Promise.all([
 		editing || status === 'cash_out' ? draftFormData(hotel) : null,
 		needsCash ? listCashAccounts(hotel.id) : [],
-		needsCash && status === 'approved' ? listBuyerNames(hotel.id) : []
+		needsCash && status === 'approved' ? listBuyerNames(hotel.id) : [],
+		purchaseTrail(hotel.id, found.po.id)
 	]);
 	return {
 		...found,
@@ -44,6 +46,9 @@ export const load: PageServerLoad = async ({ locals, params, parent }) => {
 			.map((l) => ({ itemId: l.itemId, unit: COUNT_UNIT[l.unit].key, qty: String(Math.round((l.plannedQtyMilli! / COUNT_UNIT[l.unit].milli) * 1000) / 1000) })),
 		accounts: accounts.filter((a) => a.isActive).map((a) => ({ id: a.id, name: a.name, balance: a.currentBalanceCentavos })),
 		buyers,
+		steps: trail.steps,
+		activity: trail.activity,
+		timezone: hotel.timezone,
 		canSeeExpenses: !!locals.user?.isPlatformAdmin || (!!locals.role && roleCan(locals.role.capabilities, 'finance:read'))
 	};
 };

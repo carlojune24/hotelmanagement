@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/index';
 import {
 	cashAccounts,
@@ -9,6 +9,7 @@ import {
 	diningPayments,
 	financeSettings,
 	payments,
+	users,
 	type CashMovement
 } from '../db/schema/index';
 import { writeAudit } from '../audit';
@@ -603,4 +604,28 @@ export async function getAccount(hotelId: string, accountId: string) {
 		.where(and(eq(cashAccounts.id, accountId), eq(cashAccounts.hotelId, hotelId)))
 		.limit(1);
 	return a ?? null;
+}
+
+/** Every movement a source document (an expense, a purchase order) made, oldest first, voided ones included. */
+export async function movementsForSource(hotelId: string, sourceType: string, sourceIds: string[]) {
+	if (!sourceIds.length) return [];
+	return db
+		.select({
+			id: cashMovements.id,
+			occurredAt: cashMovements.occurredAt,
+			direction: cashMovements.direction,
+			category: cashMovements.category,
+			amountCentavos: cashMovements.amountCentavos,
+			accountName: cashAccounts.name,
+			counterpartyName: cashMovements.counterpartyName,
+			memo: cashMovements.memo,
+			recordedBy: users.name,
+			voidedAt: cashMovements.voidedAt,
+			voidReason: cashMovements.voidReason
+		})
+		.from(cashMovements)
+		.innerJoin(cashAccounts, eq(cashAccounts.id, cashMovements.cashAccountId))
+		.leftJoin(users, eq(users.id, cashMovements.recordedByUserId))
+		.where(and(eq(cashMovements.hotelId, hotelId), eq(cashMovements.sourceType, sourceType), inArray(cashMovements.sourceId, sourceIds)))
+		.orderBy(asc(cashMovements.occurredAt));
 }

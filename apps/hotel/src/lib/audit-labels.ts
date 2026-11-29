@@ -129,7 +129,20 @@ export const ACTION_LABELS: Record<string, string> = {
 	// Table reservations
 	'dining_reservation.create': 'Table reserved',
 	'dining_reservation.status': 'Reservation status changed',
-	'dining_reservation.reassign': 'Reservation moved to other table(s)'
+	'dining_reservation.reassign': 'Reservation moved to other table(s)',
+	'purchase_order.create': 'Drafted the purchase order',
+	'purchase_order.update': 'Edited the purchase order draft',
+	'purchase_order.submit': 'Sent the purchase order for approval',
+	'purchase_order.approve': 'Approved the purchase order',
+	'purchase_order.reject': 'Rejected the purchase order',
+	'purchase_order.release_cash': 'Handed out the cash advance',
+	'purchase_order.liquidate': 'Liquidated and closed the purchase order',
+	'purchase_order.cancel': 'Cancelled the purchase order',
+	'finance.create_expense': 'Recorded the expense',
+	'finance.update_expense': 'Edited the expense',
+	'finance.approve_expense': 'Approved the expense',
+	'finance.pay_expense': 'Paid the expense',
+	'finance.void_expense': 'Voided the expense'
 };
 
 export function actionLabel(action: string): string {
@@ -369,6 +382,31 @@ export function detailOf(action: string, before: Json, after: Json): { detail: s
 			if (str(after.guestName)) bits.push(String(after.guestName));
 			if (num(after.partySize) != null) bits.push(`party of ${after.partySize}`);
 			if (Array.isArray(after.tables) && after.tables.length) bits.push(`table ${(after.tables as string[]).join(', ')}`);
+			break;
+		case 'purchase_order.reject':
+		case 'purchase_order.cancel':
+		case 'finance.void_expense':
+			if (reason) bits.push(reason);
+			if (after.wasCashOut === true) bits.push('advance taken back');
+			break;
+		case 'purchase_order.release_cash':
+			if (str(after.buyer)) bits.push(`to ${after.buyer}`);
+			amount = num(after.amountCentavos);
+			break;
+		case 'purchase_order.liquidate': {
+			const n = num(after.receipts) ?? 0;
+			const items = num(after.items) ?? 0;
+			bits.push(`${n} receipt${n === 1 ? '' : 's'}, ${items} item${items === 1 ? '' : 's'} into stock`);
+			if ((num(after.changeCentavos) ?? 0) > 0) bits.push(`${peso(num(after.changeCentavos)!)} change back`);
+			if ((num(after.reimburseCentavos) ?? 0) > 0) bits.push(`${peso(num(after.reimburseCentavos)!)} paid back to the buyer`);
+			amount = num(after.spentCentavos);
+			break;
+		}
+		case 'finance.create_expense':
+			amount = num(after.grossCentavos);
+			break;
+		case 'finance.pay_expense':
+			amount = num(after.amountCentavos);
 			break;
 		case 'dining_reservation.status':
 			if (str(before.status) && str(after.status)) bits.push(`${words(String(before.status))} → ${words(String(after.status))}`);

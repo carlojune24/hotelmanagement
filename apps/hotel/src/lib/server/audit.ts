@@ -1,10 +1,11 @@
-import { and, desc, eq, gte, ilike, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db/index';
 import { auditLog, type AuditLog } from '$lib/server/db/schema/index';
 import type { SessionUser } from '$lib/server/auth/session';
 import { getRequestContext } from '$lib/server/request-context';
 import { zonedToUtc } from '$lib/dining-slots';
 import { addDays } from '$lib/dining-sales-range';
+import { actionLabel, actorOf, detailOf, obj } from '$lib/audit-labels';
 
 export type AuditActorKind = 'staff' | 'guest' | 'system';
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -192,4 +193,20 @@ export async function listAuditEntityTypes(hotelId: string): Promise<string[]> {
 		.where(eq(auditLog.hotelId, hotelId))
 		.orderBy(auditLog.entityType);
 	return rows.map((r) => r.entityType);
+}
+
+/** Who did what to a few records (an expense, a PO and the expenses it made), oldest first, in plain
+ *  words. No IP or browser: this goes on pages every finance reader sees. */
+export async function auditForEntities(hotelId: string, refs: { type: string; id: string }[]) {
+	if (!refs.length) return [];
+	const rows = await db
+		.select()
+		.from(auditLog)
+		.where(and(eq(auditLog.hotelId, hotelId), or(...refs.map((r) => and(eq(auditLog.entityType, r.type), eq(auditLog.entityId, r.id))))))
+		.orderBy(asc(auditLog.createdAt))
+		.limit(200);
+	return rows.map((r) => {
+		const { detail, amount } = detailOf(r.action, obj(r.before), obj(r.after));
+		return { id: r.id, at: r.createdAt.toISOString(), label: actionLabel(r.action), who: actorOf(r).label, detail, amountCentavos: amount, entityType: r.entityType, entityId: r.entityId };
+	});
 }

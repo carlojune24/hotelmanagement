@@ -15,15 +15,16 @@ import {
 	vendors
 } from '$lib/server/db/schema/index';
 import type { SessionUser } from '$lib/server/auth/session';
-import { writeAudit } from '$lib/server/audit';
+import { auditForEntities, writeAudit } from '$lib/server/audit';
 import { createExpense } from '$lib/server/finance/expenses';
-import { recordCashMovement } from '$lib/server/finance/cash';
+import { movementsForSource, recordCashMovement } from '$lib/server/finance/cash';
 import { postJournalEntry } from '$lib/server/finance/journal';
 import { businessDateFor, pesos, type Tx } from '$lib/server/finance/shared';
 import { batchCredit, lockItem, onHand } from '$lib/server/stock';
 import { stockForecast } from '$lib/server/stock-insights';
 import { formatQty } from '$lib/stock-units';
 import { ADVANCE_AMBER_DAYS } from '$lib/purchase-orders';
+import { movementStep, type MoneyStep } from '$lib/money-trail';
 
 /**
  * Purchase orders — the only way stock is bought. Inventory drafts one (from the shopping list),
@@ -804,12 +805,28 @@ export async function purchaseSummary(hotelId: string) {
 	};
 }
 
-/** The PO an expense came from, if any — Finance links back, and voiding it alone is refused. */
-export async function purchaseForExpense(hotelId: string, expenseId: string): Promise<{ id: string; code: string } | null> {
+/** The PO an expense came from, if any — Finance links back, and voiding it alone is refused.
+ *  Also the receipt behind it and that department's items on the receipt, for the expense page. */
+export async function purchaseForExpense(hotelId: string, expenseId: string) {
 	const [r] = await db
-		.select({ id: purchaseOrders.id, number: purchaseOrders.number })
+		.select({
+			id: purchaseOrders.id,
+			number: purchaseOrders.number,
+			buyerName: purchaseOrders.buyerName,
+			advanceCentavos: purchaseOrders.advanceCentavos,
+			receiptId: purchaseOrderReceipts.id,
+			position: purchaseOrderReceipts.position,
+			receiptDate: purchaseOrderReceipts.receiptDate,
+			receiptNo: purchaseOrderReceipts.receiptNo,
+			vendor: vendors.name,
+			totalCentavos: purchaseOrderReceipts.totalCentavos,
+			hotelCentavos: purchaseOrderReceipts.hotelCentavos,
+			diningCentavos: purchaseOrderReceipts.diningCentavos,
+			hotelExpenseId: purchaseOrderReceipts.hotelExpenseId
+		})
 		.from(purchaseOrderReceipts)
 		.innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderReceipts.purchaseOrderId))
+		.leftJoin(vendors, eq(vendors.id, purchaseOrderReceipts.vendorId))
 		.where(
 			and(
 				eq(purchaseOrderReceipts.hotelId, hotelId),
@@ -817,6 +834,90 @@ export async function purchaseForExpense(hotelId: string, expenseId: string): Pr
 			)
 		)
 		.limit(1);
-	return r ? { id: r.id, code: poCode(r.number) } : null;
+	if (!r) return null;
+	const department: Department = r.hotelExpenseId === expenseId ? 'hotel' : 'dining';
+	const lines = await db
+		.select({
+			itemId: purchaseOrderLines.itemId,
+			name: stockItems.name,
+			unit: stockItems.unit,
+			plannedQtyMilli: purchaseOrderLines.plannedQtyMilli,
+			boughtQtyMilli: purchaseOrderLines.boughtQtyMilli,
+			expiresOn: purchaseOrderLines.expiresOn
+		})
+		.from(purchaseOrderLines)
+		.innerJoin(stockItems, eq(stockItems.id, purchaseOrderLines.itemId))
+		.where(and(eq(purchaseOrderLines.receiptId, r.receiptId), eq(stockItems.department, department)))
+		.orderBy(asc(stockItems.name));
+	return {
+		id: r.id,
+		code: poCode(r.number),
+		buyerName: r.buyerName,
+		advanceCentavos: r.advanceCentavos ?? 0,
+		department,
+		receipt: {
+			position: r.position,
+			date: r.receiptDate,
+			receiptNo: r.receiptNo,
+			vendor: r.vendor,
+			totalCentavos: r.totalCentavos,
+			shareCentavos: department === 'hotel' ? r.hotelCentavos : r.diningCentavos
+		},
+		lines
+	};
 }
 
+/** Where a PO's money went, step by step, with what the buyer still holds after each step (it ends
+ *  at zero once closed), plus the activity on the PO and on the expenses its receipts made. */
+export async function purchaseTrail(hotelId: string, poId: string) {
+	const [movements, receipts] = await Promise.all([
+		movementsForSource(hotelId, 'purchase_order', [poId]),
+		db
+			.select({
+				position: purchaseOrderReceipts.position,
+				createdAt: purchaseOrderReceipts.createdAt,
+				vendor: vendors.name,
+				receiptNo: purchaseOrderReceipts.receiptNo,
+				totalCentavos: purchaseOrderReceipts.totalCentavos,
+				hotelCentavos: purchaseOrderReceipts.hotelCentavos,
+				diningCentavos: purchaseOrderReceipts.diningCentavos,
+				hotelExpenseId: purchaseOrderReceipts.hotelExpenseId,
+				diningExpenseId: purchaseOrderReceipts.diningExpenseId
+			})
+			.from(purchaseOrderReceipts)
+			.leftJoin(vendors, eq(vendors.id, purchaseOrderReceipts.vendorId))
+			.where(and(eq(purchaseOrderReceipts.hotelId, hotelId), eq(purchaseOrderReceipts.purchaseOrderId, poId)))
+			.orderBy(asc(purchaseOrderReceipts.position))
+	]);
+	const receiptSteps: MoneyStep[] = receipts.map((r) => {
+		const bits = ['paid from the advance, no cash moved'];
+		if (r.receiptNo) bits.push(`OR ${r.receiptNo}`);
+		if (r.hotelCentavos > 0 && r.diningCentavos > 0) bits.push(`Dining ${pesos(r.diningCentavos)} · Hotel ${pesos(r.hotelCentavos)}`);
+		const exp = [
+			r.diningExpenseId && { id: r.diningExpenseId, label: 'Dining expense' },
+			r.hotelExpenseId && { id: r.hotelExpenseId, label: 'Hotel expense' }
+		].filter((e): e is { id: string; label: string } => !!e);
+		return {
+			at: r.createdAt.toISOString(),
+			label: `Receipt #${r.position}${r.vendor ? ` · ${r.vendor}` : ''}: ${pesos(r.totalCentavos)} spent`,
+			detail: bits.join(' · '),
+			cashCentavos: null,
+			voided: false,
+			expenses: exp,
+			// Spending lowers what the buyer holds; the cash account doesn't move.
+			heldCentavos: -r.totalCentavos
+		};
+	});
+	// The advance goes out first, the receipts are liquidated, then the change / top-up settles it.
+	const moves = movements.map((m, i) => {
+		const s = movementStep(m, i === 0);
+		// Cash out to the buyer raises what they hold; cash back from them lowers it.
+		return { ...s, heldCentavos: m.voidedAt ? 0 : -(s.cashCentavos ?? 0) };
+	});
+	const ordered = [...moves.slice(0, 1), ...receiptSteps, ...moves.slice(1)];
+	let held = 0;
+	const steps = ordered.map((s) => ({ ...s, heldCentavos: (held += s.heldCentavos ?? 0) }));
+	const expenseIds = receipts.flatMap((r) => [r.hotelExpenseId, r.diningExpenseId]).filter((id): id is string => !!id);
+	const activity = await auditForEntities(hotelId, [{ type: 'purchase_order', id: poId }, ...expenseIds.map((id) => ({ type: 'expense', id }))]);
+	return { steps, activity };
+}

@@ -13,6 +13,9 @@
 	import PrinterIcon from '@lucide/svelte/icons/printer';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import PoDraftForm from '$lib/components/staff/po-draft-form.svelte';
+	import MoneyTrail from '$lib/components/staff/money-trail.svelte';
+	import ActivityLog from '$lib/components/staff/activity-log.svelte';
+	import ReceiptPhotos from '$lib/components/staff/receipt-photos.svelte';
 	import VendorCombobox from '$lib/components/staff/vendor-combobox.svelte';
 	import { COUNT_UNIT, UNITS, formatQty, toMilli } from '$lib/stock-units';
 	import { PO_STATUS_LABEL, PO_STEPS, advanceTone, daysOut, peso, toCentavos } from '$lib/purchase-orders';
@@ -157,6 +160,16 @@
 	const linesJson = $derived(
 		JSON.stringify(lines.map((l) => ({ itemId: l.itemId, qty: Number(l.qty) || 0, unit: l.qtyUnit, expiresOn: l.expiresOn, receipt: multi ? l.receipt : 0 })))
 	);
+	// Read-only figures, from what was recorded.
+	const spentRec = $derived(data.receipts.reduce((n, r) => n + r.totalCentavos, 0));
+	const diningRec = $derived(data.receipts.reduce((n, r) => n + r.diningCentavos, 0));
+	const overEstimate = $derived(spentRec - po.estimateCentavos);
+	const signedQty = (m: number, unit: Item['unit']) => `${m > 0 ? '+' : '−'}${formatQty(Math.abs(m), unit)}`;
+	const tag = (a: { entityType: string; entityId: string | null }) => {
+		if (a.entityType === 'purchase_order') return null;
+		const r = data.receipts.find((x) => x.hotelExpenseId === a.entityId || x.diningExpenseId === a.entityId);
+		return r ? `receipt #${r.position} ${r.hotelExpenseId === a.entityId ? 'Hotel' : 'Dining'} expense` : 'expense';
+	};
 	const receiptLabel = (i: number) => `#${i + 1}${receipts[i]?.vendor.trim() ? ` ${receipts[i]!.vendor.trim()}` : ''}`;
 </script>
 
@@ -415,34 +428,102 @@
 				</div>
 			</form>
 		{:else}
+			<!-- Figures: once cash has gone out -->
+			{#if po.advanceCentavos != null}
+				<dl class="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border text-sm sm:grid-cols-5">
+					<div class="bg-background p-3">
+						<dt class="text-xs text-ink-muted">Estimate</dt>
+						<dd class="mt-0.5 text-base font-medium tabular-nums text-ink">{peso(po.estimateCentavos)}</dd>
+					</div>
+					<div class="bg-background p-3">
+						<dt class="text-xs text-ink-muted">Advance</dt>
+						<dd class="mt-0.5 text-base font-medium tabular-nums text-ink">{peso(po.advanceCentavos)}</dd>
+						<dd class="text-xs text-ink-muted">to {po.buyerName} · {data.advanceAccountName ?? 'account'}</dd>
+					</div>
+					<div class="bg-background p-3">
+						<dt class="text-xs text-ink-muted">Spent</dt>
+						<dd class="mt-0.5 text-base font-medium tabular-nums text-ink">{status === 'closed' ? peso(spentRec) : '—'}</dd>
+						{#if status === 'closed'}<dd class="text-xs tabular-nums text-ink-muted">Dining {peso(diningRec)} · Hotel {peso(spentRec - diningRec)}</dd>{/if}
+					</div>
+					<div class="bg-background p-3">
+						<dt class="text-xs text-ink-muted">{po.reimbursedCentavos ? 'Paid back to buyer' : status === 'cancelled' ? 'Returned' : 'Change back'}</dt>
+						<dd class="mt-0.5 text-base font-medium tabular-nums text-ink">
+							{status === 'closed' ? peso(po.reimbursedCentavos || po.changeCentavos || 0) : status === 'cancelled' ? peso(po.advanceCentavos) : '—'}
+						</dd>
+						{#if data.settleAccountName}<dd class="text-xs text-ink-muted">{po.reimbursedCentavos ? 'from' : 'into'} {data.settleAccountName}</dd>{/if}
+					</div>
+					<div class="col-span-2 bg-background p-3 sm:col-span-1">
+						<dt class="text-xs text-ink-muted">Spent vs estimate</dt>
+						{#if status === 'closed'}
+							<dd class="mt-0.5 text-base font-medium tabular-nums {overEstimate > 0 ? 'text-danger' : 'text-ink'}">
+								{overEstimate === 0 ? 'On estimate' : `${overEstimate > 0 ? '+' : '−'}${peso(Math.abs(overEstimate))}`}
+							</dd>
+							{#if overEstimate !== 0}<dd class="text-xs text-ink-muted">{overEstimate > 0 ? 'over' : 'under'} the estimate</dd>{/if}
+						{:else}
+							<dd class="mt-0.5 text-base font-medium text-ink">—</dd>
+						{/if}
+					</div>
+				</dl>
+			{/if}
+
 			<!-- Read-only items -->
 			<section class="mt-8" aria-labelledby="po-items">
 				<h2 id="po-items" class="border-b border-border pb-2 text-sm font-semibold tracking-wide text-ink uppercase">
 					Items<span class="ml-1 font-normal tabular-nums text-ink-muted">{data.lines.length}</span>
 				</h2>
-				<ul class="divide-y divide-border">
-					{#each data.lines as l (l.id)}
-						{@const rc = data.receipts.find((r) => r.id === l.receiptId)}
-						<li class="flex items-center gap-3 py-2.5">
-							<div class="min-w-0 flex-1">
-								<p class="truncate text-base text-ink">{l.name}</p>
-								<p class="text-xs text-ink-muted">
-									{l.department === 'dining' ? 'Dining' : 'Hotel'}{#if l.plannedQtyMilli == null}<span class="font-medium text-ink">{' · Not on PO'}</span>{:else if !l.fromShoppingList}<span class="font-medium text-ink">{' · Not on shopping list'}</span>{/if}{rc && data.receipts.length > 1 ? ` · receipt #${rc.position}` : ''}
-								</p>
-							</div>
-							<div class="text-right">
+				<div class="overflow-x-auto">
+					<table class="w-full text-sm">
+						<thead>
+							<tr class="border-b border-border text-left text-xs text-ink-muted">
+								<th class="py-2 pr-3 font-medium">Item</th>
+								<th class="py-2 pr-3 text-right font-medium">Planned</th>
 								{#if status === 'closed'}
-									<p class="text-base font-medium tabular-nums {l.boughtQtyMilli === 0 ? 'text-ink-muted' : 'text-ink'}">
-										{l.boughtQtyMilli ? formatQty(l.boughtQtyMilli, l.unit) : 'Not bought'}
-									</p>
-									<p class="text-xs tabular-nums text-ink-muted">{l.plannedQtyMilli != null ? `planned ${formatQty(l.plannedQtyMilli, l.unit)}` : 'extra'}</p>
-								{:else}
-									<p class="text-base font-medium tabular-nums text-ink">{formatQty(l.plannedQtyMilli ?? 0, l.unit)}</p>
+									<th class="py-2 pr-3 text-right font-medium">Bought</th>
+									<th class="hidden py-2 pr-3 text-right font-medium sm:table-cell">Difference</th>
+									<th class="hidden py-2 pr-3 font-medium sm:table-cell">Receipt</th>
+									<th class="hidden py-2 pr-3 font-medium sm:table-cell">Expiry</th>
 								{/if}
-							</div>
-						</li>
-					{/each}
-				</ul>
+								<th class="py-2 font-medium print:hidden"><span class="sr-only">Stock</span></th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-border">
+							{#each data.lines as l (l.id)}
+								{@const rc = data.receipts.find((r) => r.id === l.receiptId)}
+								{@const diff = l.plannedQtyMilli != null && l.boughtQtyMilli != null ? l.boughtQtyMilli - l.plannedQtyMilli : null}
+								<tr>
+									<td class="py-2.5 pr-3">
+										<p class="text-base text-ink">{l.name}</p>
+										<p class="text-xs text-ink-muted">
+											{l.department === 'dining' ? 'Dining' : 'Hotel'}{#if l.plannedQtyMilli == null}<span class="font-medium text-ink">{' · Not on PO'}</span>{:else if !l.fromShoppingList}<span class="font-medium text-ink">{' · Not on shopping list'}</span>{/if}
+										</p>
+										{#if status === 'closed'}
+											<!-- On a phone the receipt, expiry and difference columns fold in here. -->
+											<p class="text-xs tabular-nums text-ink-muted sm:hidden">
+												{[rc ? `receipt #${rc.position}` : null, l.expiresOn ? `exp ${l.expiresOn}` : null, diff ? signedQty(diff, l.unit) : null].filter(Boolean).join(' · ')}
+											</p>
+										{/if}
+									</td>
+									<td class="py-2.5 pr-3 text-right tabular-nums whitespace-nowrap {status === 'closed' ? 'text-ink-muted' : 'text-base font-medium text-ink'}">
+										{l.plannedQtyMilli != null ? formatQty(l.plannedQtyMilli, l.unit) : '—'}
+									</td>
+									{#if status === 'closed'}
+										<td class="py-2.5 pr-3 text-right text-base font-medium tabular-nums whitespace-nowrap {l.boughtQtyMilli ? 'text-ink' : 'text-ink-muted'}">
+											{l.boughtQtyMilli ? formatQty(l.boughtQtyMilli, l.unit) : 'Not bought'}
+										</td>
+										<td class="hidden py-2.5 pr-3 text-right tabular-nums whitespace-nowrap text-ink-muted sm:table-cell">
+											{l.plannedQtyMilli == null ? 'extra' : diff ? signedQty(diff, l.unit) : '—'}
+										</td>
+										<td class="hidden py-2.5 pr-3 tabular-nums text-ink-muted sm:table-cell">{rc ? `#${rc.position}` : '—'}</td>
+										<td class="hidden py-2.5 pr-3 tabular-nums whitespace-nowrap text-ink-muted sm:table-cell">{l.expiresOn ?? '—'}</td>
+									{/if}
+									<td class="py-2.5 text-right print:hidden">
+										<a href="/{page.params.hotel}/management/inventory/movements?item={l.itemId}" class="text-xs text-ink-muted underline underline-offset-2 hover:text-ink">Stock</a>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
 			</section>
 
 			{#if status === 'submitted' && caps.canApprove}
@@ -533,24 +614,30 @@
 									<p class="text-base font-medium tabular-nums text-ink">{peso(r.totalCentavos)}</p>
 								</div>
 								{#if r.photoUrls.length}
-									<div class="mt-2 flex flex-wrap gap-2">
-										{#each r.photoUrls as u (u)}
-											<a href={u} target="_blank" rel="noopener"><img src={u} alt="Receipt #{r.position}" class="h-20 w-20 rounded-md border border-border object-cover" loading="lazy" /></a>
-										{/each}
+									<div class="mt-2">
+										<ReceiptPhotos urls={r.photoUrls} alt="Receipt #{r.position}" />
 									</div>
 								{/if}
 							</li>
 						{/each}
 					</ul>
-					<p class="mt-3 text-sm text-ink">
-						Advance {peso(advance)} to {po.buyerName} · spent {peso(data.receipts.reduce((n, r) => n + r.totalCentavos, 0))}
-						{#if po.changeCentavos}· {peso(po.changeCentavos)} change back into {data.settleAccountName}{/if}
-						{#if po.reimbursedCentavos}· {peso(po.reimbursedCentavos)} paid back to {po.buyerName} from {data.settleAccountName}{/if}
-						· closed by {data.closedByName ?? 'Finance'} {fmt(po.closedAt)}
-					</p>
 				</section>
 			{/if}
 		{/if}
+
+		<section class="mt-10" aria-labelledby="po-trail">
+			<h2 id="po-trail" class="border-b border-border pb-2 text-sm font-semibold tracking-wide text-ink uppercase">Money trail</h2>
+			<div class="mt-3">
+				<MoneyTrail steps={data.steps} timezone={data.timezone} showHeld links={data.canSeeExpenses} empty="No cash has gone out for this purchase order yet." />
+			</div>
+		</section>
+
+		<section class="mt-8" aria-labelledby="po-activity">
+			<h2 id="po-activity" class="border-b border-border pb-2 text-sm font-semibold tracking-wide text-ink uppercase">Activity</h2>
+			<div class="mt-3">
+				<ActivityLog entries={data.activity} timezone={data.timezone} {tag} />
+			</div>
+		</section>
 
 		{#if canCancel}
 			<details class="mt-10 border-t border-border pt-4 print:hidden" bind:open={cancelling}>
