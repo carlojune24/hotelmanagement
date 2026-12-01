@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
-import { requireCap } from '$lib/server/auth/rbac';
+import { requireAnyCap, requireCap } from '$lib/server/auth/rbac';
 import { businessDateFor, FinanceError } from '$lib/server/finance/shared';
 import { generateDueRecurringExpenses } from '$lib/server/finance/expenses';
 import {
@@ -15,7 +15,7 @@ import type { Actions, PageServerLoad } from './$types';
 const CADENCES = ['weekly', 'monthly', 'quarterly', 'annually'] as const;
 
 export const load: PageServerLoad = async ({ locals }) => {
-	requireCap(locals.user, locals.role, 'finance:read');
+	requireAnyCap(locals.user, locals.role, ['finance:read', 'expense:read']);
 	const hotel = locals.hotel!;
 	const [rows, categories, vendors] = await Promise.all([
 		listRecurringExpenses(hotel.id),

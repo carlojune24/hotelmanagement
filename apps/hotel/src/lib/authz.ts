@@ -247,6 +247,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 	{ cap: 'finance:write', label: 'Post finance transactions', section: 'Finance' },
 	{ cap: 'finance:post', label: 'Post ledger entries', section: 'Finance' },
 	{ cap: 'ledger:*', label: 'Manage the general ledger', section: 'Finance' },
+	{ cap: 'expense:read', label: 'See Expenses only (no rest of Finance) — e.g. a bookkeeper', section: 'Finance' },
 	{ cap: 'expense:create', label: 'Create expenses', section: 'Finance' },
 	{ cap: 'expense:approve', label: 'Approve expenses', section: 'Finance' },
 	{ cap: 'expense:pay', label: 'Pay expenses', section: 'Finance' },

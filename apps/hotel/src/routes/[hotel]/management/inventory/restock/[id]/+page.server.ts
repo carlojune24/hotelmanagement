@@ -9,7 +9,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const found = await getRestock(locals.hotel!.id, params.id);
 	if (!found) error(404, 'Receipt not found');
 	const can = (cap: string) => !!locals.user?.isPlatformAdmin || (!!locals.role && roleCan(locals.role.capabilities, cap));
-	return { ...found, canSeeExpense: can('finance:read') };
+	return { ...found, canSeeExpense: can('finance:read') || can('expense:read') };
 };
 
 export const actions: Actions = {

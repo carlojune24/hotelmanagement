@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { z } from 'zod';
-import { requireCap } from '$lib/server/auth/rbac';
+import { requireAnyCap } from '$lib/server/auth/rbac';
 import { getExpense } from '$lib/server/finance/expenses';
 import { movementsForSource } from '$lib/server/finance/cash';
 import { auditForEntities } from '$lib/server/audit';
@@ -10,7 +10,7 @@ import { movementStep } from '$lib/money-trail';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, params }) => {
-	requireCap(locals.user, locals.role, 'finance:read');
+	requireAnyCap(locals.user, locals.role, ['finance:read', 'expense:read']);
 	const hotel = locals.hotel!;
 	// A malformed id would make Postgres throw on the uuid cast; treat it as not found.
 	if (!z.string().uuid().safeParse(params.id).success) error(404, 'Expense not found');

@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
-import { requireCap } from '$lib/server/auth/rbac';
+import { requireAnyCap, requireCap } from '$lib/server/auth/rbac';
 import { businessDateFor, FinanceError } from '$lib/server/finance/shared';
 import {
 	approveExpense,
@@ -20,7 +20,7 @@ const PAY_METHODS = ['cash', 'card', 'gcash', 'maya', 'bank_transfer', 'cheque']
 import { purchaseSummary } from '$lib/server/purchase-orders';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
-	requireCap(locals.user, locals.role, 'finance:read');
+	requireAnyCap(locals.user, locals.role, ['finance:read', 'expense:read']);
 	const hotel = locals.hotel!;
 	const today = businessDateFor(hotel.timezone);
 	const f = parseExpenseFilter(url);

@@ -49,7 +49,7 @@ export const load: PageServerLoad = async ({ locals, params, parent }) => {
 		steps: trail.steps,
 		activity: trail.activity,
 		timezone: hotel.timezone,
-		canSeeExpenses: !!locals.user?.isPlatformAdmin || (!!locals.role && roleCan(locals.role.capabilities, 'finance:read'))
+		canSeeExpenses: !!locals.user?.isPlatformAdmin || (!!locals.role && (roleCan(locals.role.capabilities, 'finance:read') || roleCan(locals.role.capabilities, 'expense:read')))
 	};
 };
 

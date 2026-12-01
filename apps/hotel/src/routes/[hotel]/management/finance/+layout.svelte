@@ -31,8 +31,8 @@
 			{ seg: '/bir', label: 'BIR' },
 			{ seg: '/paymongo', label: 'PayMongo' },
 			{ seg: '/reconciliation', label: 'Reconciliation' },
-			{ seg: '/settings', label: 'Settings', show: data.finance.canAdmin }
-		] as Tab[]).filter((t) => t.show === undefined || t.show)
+			{ seg: '/settings', label: 'Settings', show: data.finance.canFinance && data.finance.canAdmin }
+		] as Tab[]).filter((t) => (t.show === undefined ? data.finance.canFinance : t.show))
 	);
 
 	const active = (seg: string) => {

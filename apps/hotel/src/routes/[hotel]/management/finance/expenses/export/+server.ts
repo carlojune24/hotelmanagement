@@ -1,4 +1,4 @@
-import { requireCap } from '$lib/server/auth/rbac';
+import { requireAnyCap } from '$lib/server/auth/rbac';
 import { toCsv } from '$lib/server/finance/calc';
 import { listExpenses, parseExpenseFilter } from '$lib/server/finance/expenses';
 import type { RequestHandler } from './$types';
@@ -7,7 +7,7 @@ const pesos = (c: number) => (c / 100).toFixed(2);
 
 /** The Expenses list's current filters (source, status, dates) as a spreadsheet. */
 export const GET: RequestHandler = async ({ locals, url }) => {
-	requireCap(locals.user, locals.role, 'finance:read');
+	requireAnyCap(locals.user, locals.role, ['finance:read', 'expense:read']);
 	const hotel = locals.hotel!;
 	const f = parseExpenseFilter(url);
 	const rows = await listExpenses(hotel.id, { ...f, limit: 10_000 });

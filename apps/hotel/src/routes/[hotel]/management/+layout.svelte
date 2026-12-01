@@ -134,7 +134,13 @@
 				show: can('inventory:write') || can('expense:approve') || can('expense:pay')
 			},
 			{ seg: 'reviews', label: 'Reviews', icon: StarIcon, show: can('review:read') },
-			{ seg: 'finance', label: 'Finance', icon: WalletIcon, show: can('finance:read') },
+			{
+				// An expense-only account (bookkeeper) lands straight on Expenses — the rest of Finance is closed to it.
+				seg: can('finance:read') ? 'finance' : 'finance/expenses',
+				label: can('finance:read') ? 'Finance' : 'Expenses',
+				icon: WalletIcon,
+				show: can('finance:read') || can('expense:read')
+			},
 			{
 				seg: 'settings/audit',
 				label: 'Audit log',

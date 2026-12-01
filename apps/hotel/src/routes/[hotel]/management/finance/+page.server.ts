@@ -1,4 +1,5 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
+import { roleCan } from '$lib/authz';
 import { z } from 'zod';
 import { requireCap } from '$lib/server/auth/rbac';
 import { businessDateFor, FinanceError } from '$lib/server/finance/shared';
@@ -23,7 +24,10 @@ import { purchaseSummary } from '$lib/server/purchase-orders';
 import { addDays, rangeLabel, sanitizeRange } from '$lib/finance-range';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url, params }) => {
+	const caps = locals.role?.capabilities ?? [];
+	if (!locals.user?.isPlatformAdmin && !roleCan(caps, 'finance:read') && roleCan(caps, 'expense:read'))
+		redirect(303, `/${params.hotel}/management/finance/expenses`);
 	requireCap(locals.user, locals.role, 'finance:read');
 	const hotel = locals.hotel!;
 	const today = businessDateFor(hotel.timezone);
