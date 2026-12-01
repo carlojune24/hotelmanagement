@@ -918,6 +918,13 @@
       "when": 1795959462374,
       "tag": "0130_stock_withdrawal",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1796128369746,
+      "tag": "0131_stock_withdrawal_return",
+      "breakpoints": true
     }
   ]
 }

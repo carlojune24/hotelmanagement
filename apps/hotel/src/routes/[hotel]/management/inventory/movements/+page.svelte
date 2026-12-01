@@ -21,14 +21,15 @@
 		order_reverse: 'Order cancelled',
 		checkin_kit: 'Check-in amenities',
 		restock_void: 'Receipt voided',
-		withdrawal: 'Withdrawn'
+		withdrawal: 'Withdrawn',
+		withdrawal_return: 'Returned'
 	};
 	const FILTERS: { key: string; label: string; types: Kind[] }[] = [
 		{ key: '', label: 'All', types: [] },
 		{ key: 'in', label: 'Received', types: ['restock', 'restock_void'] },
 		{ key: 'orders', label: 'Orders', types: ['order', 'order_reverse'] },
 		{ key: 'checkins', label: 'Check-ins', types: ['checkin_kit'] },
-		{ key: 'withdrawals', label: 'Withdrawals', types: ['withdrawal'] },
+		{ key: 'withdrawals', label: 'Withdrawals', types: ['withdrawal', 'withdrawal_return'] },
 		{ key: 'waste', label: 'Waste', types: ['waste'] },
 		{ key: 'count', label: 'Corrections', types: ['adjust_in', 'adjust_out'] }
 	];
@@ -120,7 +121,7 @@
 						<p class="col-start-1 min-w-0 text-xs text-ink-muted sm:col-start-2">
 							{[
 								m.note,
-								m.takenBy ? `taken by ${m.takenBy}` : null,
+								m.takenBy ? `${m.type === 'withdrawal_return' ? 'returned' : 'taken'} by ${m.takenBy}` : null,
 								m.qtyRemainingMilli != null && m.qtyMilli > 0 ? `${formatQty(m.qtyRemainingMilli, m.unit)} of it left` : null,
 								m.packCount ? `${m.packCount}${m.packBonus ? ` + ${m.packBonus} free` : ''} × ${formatQty(m.packSizeMilli ?? 0, m.unit)}` : null,
 								m.expiresOn ? `expires ${dateFmt.format(new Date(`${m.expiresOn}T00:00:00Z`))}` : null,

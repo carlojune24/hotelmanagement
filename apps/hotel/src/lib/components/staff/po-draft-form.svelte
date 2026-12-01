@@ -8,6 +8,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import XIcon from '@lucide/svelte/icons/x';
 	import VendorCombobox from '$lib/components/staff/vendor-combobox.svelte';
+	import ItemCombobox from '$lib/components/staff/item-combobox.svelte';
 	import { COUNT_UNIT, UNITS, formatQty, toMilli } from '$lib/stock-units';
 	import { peso, toCentavos } from '$lib/purchase-orders';
 
@@ -90,16 +91,7 @@
 				{#each rows as row, i (i)}
 					{@const it = byId(row.itemId)}
 					<li class="grid grid-cols-[minmax(0,1fr)_2.25rem] gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_5.5rem_2.25rem]">
-						<Select.Root type="single" value={row.itemId} onValueChange={(v) => pick(row, v)}>
-							<Select.Trigger class="w-full min-w-0" aria-label="Item {i + 1}">
-								<span class="truncate {it ? '' : 'text-muted-foreground'}">{it?.name ?? 'Choose an item'}</span>
-							</Select.Trigger>
-							<Select.Content>
-								{#each items as o (o.id)}
-									<Select.Item value={o.id} label={o.name} disabled={taken.has(o.id) && o.id !== row.itemId} />
-								{/each}
-							</Select.Content>
-						</Select.Root>
+						<ItemCombobox {items} value={row.itemId} onPick={(v) => pick(row, v)} disabledIds={taken} label="Item {i + 1}" />
 						<Button
 							type="button"
 							variant="ghost"

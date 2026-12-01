@@ -56,7 +56,7 @@
 	const fmtDate = (d: string) => dateFmt.format(new Date(`${d}T00:00:00Z`));
 
 	// ---- the one side sheet: waste / correct count (stock comes in through Restock, with its receipt) ----
-	type Mode = 'remove' | 'count' | 'withdraw';
+	type Mode = 'remove' | 'count' | 'withdraw' | 'return';
 	let sheet = $state<{ open: boolean; mode: Mode; item: Row | null }>({ open: false, mode: 'remove', item: null });
 	let qty = $state('');
 	let unit = $state('pcs');
@@ -74,9 +74,9 @@
 	/** What the form would move, in thousandths of the base unit, for the live preview. */
 	// bind:value on a number input yields a number, or null once cleared — never count an empty box as 0.
 	const entered = $derived(!item || qty === '' || qty == null ? null : toMilli(Number(qty), unit, item.unit));
-	const after = $derived(!item || entered == null ? null : sheet.mode === 'count' ? entered : item.onHandMilli - entered);
+	const after = $derived(!item || entered == null ? null : sheet.mode === 'count' ? entered : sheet.mode === 'return' ? item.onHandMilli + entered : item.onHandMilli - entered);
 
-	const TITLES: Record<Mode, string> = { remove: 'Record waste', count: 'Correct count', withdraw: 'Withdraw' };
+	const TITLES: Record<Mode, string> = { remove: 'Record waste', count: 'Correct count', withdraw: 'Withdraw', return: 'Return to stock' };
 
 	$effect(() => {
 		if (form?.error) toast.error(form.error);
@@ -193,6 +193,7 @@
 								<DropdownMenu.Content align="end">
 									{#if data.inventory.canWithdraw}
 										<DropdownMenu.Item onSelect={() => open('withdraw', r)}>Withdraw</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => open('return', r)}>Return to stock</DropdownMenu.Item>
 									{/if}
 									{#if data.inventory.canWrite}
 										<DropdownMenu.Item onSelect={() => open('remove', r)}>Record waste</DropdownMenu.Item>
@@ -256,7 +257,7 @@
 				<input type="hidden" name="unit" value={unit} />
 
 				<div>
-					<Label for="qty">{sheet.mode === 'count' ? 'Counted on the shelf' : sheet.mode === 'withdraw' ? 'Quantity taken' : 'Quantity wasted'}</Label>
+					<Label for="qty">{sheet.mode === 'count' ? 'Counted on the shelf' : sheet.mode === 'withdraw' ? 'Quantity taken' : sheet.mode === 'return' ? 'Quantity returned' : 'Quantity wasted'}</Label>
 					<div class="mt-1 flex gap-2">
 						<Input id="qty" name="qty" bind:value={qty} type="number" min="0" step="any" inputmode="decimal" class="flex-1 tabular-nums" required />
 						<Select.Root type="single" bind:value={unit}>
@@ -280,30 +281,30 @@
 					{/if}
 				{/if}
 
-				{#if sheet.mode === 'withdraw'}
+				{#if sheet.mode === 'withdraw' || sheet.mode === 'return'}
 					<div>
-						<Label for="takenBy">Taken by</Label>
+						<Label for="takenBy">{sheet.mode === 'return' ? 'Returned by' : 'Taken by'}</Label>
 						<Input id="takenBy" name="takenBy" maxlength={120} required class="mt-1" value={page.data.user?.name ?? ''} autocomplete="off" />
 					</div>
 				{/if}
 
 				<div>
-					<Label for="note">{sheet.mode === 'withdraw' ? 'What it is for' : 'Reason'}</Label>
+					<Label for="note">{sheet.mode === 'withdraw' ? 'What it is for' : sheet.mode === 'return' ? 'Note (optional)' : 'Reason'}</Label>
 					<Textarea
 						id="note"
 						name="note"
 						rows={2}
 						maxlength={300}
-						required
+						required={sheet.mode !== 'return'}
 						class="mt-1"
-						placeholder={sheet.mode === 'remove' ? 'Spoiled, dropped, expired…' : sheet.mode === 'count' ? 'Monthly count, found extra in storeroom…' : 'Front desk printer, Room 204 aircon repair…'}
+						placeholder={sheet.mode === 'return' ? 'Left over from Room 204 repair…' : sheet.mode === 'remove' ? 'Spoiled, dropped, expired…' : sheet.mode === 'count' ? 'Monthly count, found extra in storeroom…' : 'Front desk printer, Room 204 aircon repair…'}
 					/>
 				</div>
 
 				<div class="mt-auto flex justify-end gap-2 border-t border-border pt-4">
 					<Button type="button" variant="outline" class="" onclick={() => (sheet.open = false)}>Cancel</Button>
 					<Button type="submit" class="" disabled={busy || entered == null || (sheet.mode !== 'count' && entered <= 0)}>
-						{sheet.mode === 'remove' ? 'Record waste' : sheet.mode === 'withdraw' ? 'Withdraw' : 'Save count'}
+						{sheet.mode === 'remove' ? 'Record waste' : sheet.mode === 'withdraw' ? 'Withdraw' : sheet.mode === 'return' ? 'Return to stock' : 'Save count'}
 					</Button>
 				</div>
 			</form>

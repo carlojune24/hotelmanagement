@@ -298,6 +298,35 @@ export async function withdrawStock(input: { hotelId: string; itemId: string; qt
 	);
 }
 
+/** Unused withdrawn supplies coming back. Capped at what is still out (withdrawn − returned), so a
+ *  return can't invent stock; anything beyond that is a count correction. */
+export async function returnStock(input: { hotelId: string; itemId: string; qtyMilli: number; returnedBy: string | null; note: string | null; actor: SessionUser | null }): Promise<void> {
+	assertQty(input.qtyMilli);
+	const returnedBy = input.returnedBy?.trim() || null;
+	if (!returnedBy) throw new StockError('Say who is returning it.');
+	await db.transaction(async (tx) => {
+		const item = await lockItem(tx, input.hotelId, input.itemId);
+		const [row] = await tx
+			.select({ out: sql<string>`coalesce(-sum(${stockMovements.qtyMilli}), 0)` })
+			.from(stockMovements)
+			.where(and(eq(stockMovements.itemId, item.id), inArray(stockMovements.type, ['withdrawal', 'withdrawal_return'])));
+		const out = Number(row?.out ?? 0);
+		if (input.qtyMilli > out)
+			throw new StockError(`Only ${formatQty(out, item.unit)} of ${item.name} is out on withdrawals. Use Correct count for anything else.`);
+		const before = await onHand(tx, item.id);
+		await tx.insert(stockMovements).values({
+			hotelId: input.hotelId,
+			itemId: item.id,
+			type: 'withdrawal_return',
+			qtyMilli: input.qtyMilli,
+			qtyRemainingMilli: batchCredit(before, input.qtyMilli),
+			takenBy: returnedBy,
+			note: input.note?.trim() || null,
+			createdBy: input.actor?.id ?? null
+		});
+	});
+}
+
 export interface StockRow extends StockItem {
 	onHandMilli: number;
 	/** Earliest expiry among batches that still have stock. */

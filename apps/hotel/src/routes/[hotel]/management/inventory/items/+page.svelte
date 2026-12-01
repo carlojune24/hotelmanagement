@@ -42,7 +42,12 @@
 	}
 
 	let query = $state('');
-	const matching = $derived(data.items.filter((i) => query.trim() === '' || i.name.toLowerCase().includes(query.trim().toLowerCase())));
+	let deptFilter = $state<Dept | ''>('');
+	const matching = $derived(
+		data.items.filter(
+			(i) => (deptFilter === '' || i.department === deptFilter) && (query.trim() === '' || i.name.toLowerCase().includes(query.trim().toLowerCase()))
+		)
+	);
 	const groups = $derived(
 		(Object.keys(DEPTS) as Dept[]).map((d) => ({ key: d, label: DEPTS[d], rows: matching.filter((i) => i.department === d) })).filter((g) => g.rows.length)
 	);
@@ -66,9 +71,22 @@
 	</div>
 
 	{#if data.items.length}
-		<div class="relative mt-4 max-w-4xl">
-			<SearchIcon class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
-			<Input bind:value={query} type="search" placeholder="Search items" aria-label="Search items" class="pl-9" />
+		<div class="mt-4 flex max-w-4xl flex-wrap items-center gap-3">
+			<ToggleGroup.Root
+				type="single"
+				variant="outline"
+				value={deptFilter || 'all'}
+				onValueChange={(v) => v && (deptFilter = v === 'all' ? '' : (v as Dept))}
+				aria-label="Department"
+			>
+				{#each [{ key: 'all', label: 'All' }, { key: 'hotel', label: 'Hotel' }, { key: 'dining', label: 'Dining' }] as d (d.key)}
+					<ToggleGroup.Item value={d.key} class="px-3">{d.label}</ToggleGroup.Item>
+				{/each}
+			</ToggleGroup.Root>
+			<div class="relative min-w-56 flex-1">
+				<SearchIcon class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
+				<Input bind:value={query} type="search" placeholder="Search items" aria-label="Search items" class="pl-9" />
+			</div>
 		</div>
 	{/if}
 
@@ -99,7 +117,7 @@
 	{:else}
 		<div class="mt-8 max-w-4xl rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-ink-muted">
 			{#if data.items.length}
-				No items match “{query.trim()}”.
+				No items match{query.trim() ? ` “${query.trim()}”` : ''}{deptFilter ? ` in ${DEPTS[deptFilter]}` : ''}.
 			{:else}
 				<p class="font-medium text-ink">No items yet.</p>
 				<p class="mt-1">Start with what runs out: rice, cooking oil, bath soap, shampoo. Linens go in as reusable.</p>

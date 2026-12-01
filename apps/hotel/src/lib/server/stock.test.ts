@@ -69,6 +69,21 @@ describe.skipIf(!hasDb)('stock ledger (live DB)', async () => {
 		expect((await stock.listMovements(hotelA, { itemId: id }))[0]!.takenBy).toBe('Ben');
 	});
 
+	it('returns unused withdrawn supplies as a new batch, never more than is still out', async () => {
+		const id = await mkItem();
+		await stock.receiveStock({ hotelId: hotelA, itemId: id, qtyMilli: 5000, actor: null });
+		await stock.withdrawStock({ hotelId: hotelA, itemId: id, qtyMilli: 3000, takenBy: 'Ben', note: 'Room 204', actor: null });
+		const back = (qtyMilli: number, returnedBy = 'Ben') => stock.returnStock({ hotelId: hotelA, itemId: id, qtyMilli, returnedBy, note: null, actor: null });
+		await expect(back(1000, ' ')).rejects.toThrow(/who is returning/);
+		await expect(back(4000)).rejects.toThrow(/is out on withdrawals/);
+		await back(2000);
+		await expect(back(1001)).rejects.toThrow(/is out on withdrawals/);
+		await back(1000);
+		expect(await onHand(id)).toBe(5000);
+		const ret = (await rows(id)).filter((r) => r.type === 'withdrawal_return');
+		expect(ret.map((r) => [r.qtyMilli, r.qtyRemainingMilli, r.takenBy])).toEqual([[2000, 2000, 'Ben'], [1000, 1000, 'Ben']]);
+	});
+
 	afterAll(async () => {
 		if (!hotelIds.length) return;
 		await db.delete(s.stockMovements).where(inArray(s.stockMovements.hotelId, hotelIds));

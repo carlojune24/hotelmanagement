@@ -8,8 +8,9 @@ import { WINDOW_DAYS, averageDailyUse, reorder, wholeDays, type DayTotals, type 
  * timezone). The maths lives in `$lib/stock-forecast.ts`; this only gathers the numbers.
  */
 
-/** Movement types that are stock being used up. A cancelled order (`order_reverse`) nets its order out. */
-const USED = sql.raw(`('order', 'order_reverse', 'checkin_kit', 'waste', 'withdrawal')`);
+/** Movement types that are stock being used up. A cancelled order (`order_reverse`) and a returned
+ *  withdrawal (`withdrawal_return`) net their draw-down out. */
+const USED = sql.raw(`('order', 'order_reverse', 'checkin_kit', 'waste', 'withdrawal', 'withdrawal_return')`);
 
 export interface ForecastRow extends StockRow, Reorder {
 	avgDailyMilli: number | null;
