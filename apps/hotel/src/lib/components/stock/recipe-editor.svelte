@@ -6,7 +6,7 @@
 	import * as Select from '$lib/components/ui/select/index.js';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { UNITS, toMilli, type StockBaseUnit } from '$lib/stock-units';
+	import { UNITS, toMilli, formatQty, type StockBaseUnit } from '$lib/stock-units';
 
 	/**
 	 * A list of stock items × quantity, saved on its own form. Used for a dish's or add-on's
@@ -100,6 +100,7 @@
 			<input type="hidden" name="lines" value={payload} />
 			{#each rows as row, i (i)}
 				{@const c = byId(row.stockItemId)}
+				{@const total = c && row.unit !== c.unit ? toMilli(Number(row.qty), row.unit, c.unit) : null}
 				<div class="flex flex-wrap items-center gap-2">
 					<Select.Root type="single" value={row.stockItemId} onValueChange={(v) => pick(row, v)}>
 						<Select.Trigger class="min-w-0 flex-1 basis-40" aria-label="Item {i + 1}">
@@ -122,6 +123,9 @@
 							{/each}
 						</Select.Content>
 					</Select.Root>
+					{#if c && total && total > 0}
+						<span class="text-xs whitespace-nowrap text-ink-muted tabular-nums">= {formatQty(total, c.unit)}</span>
+					{/if}
 					{#if withPer}
 						<ToggleGroup.Root
 							type="single"
