@@ -35,23 +35,15 @@
 	// Footer lines are assembled here so spacing survives Svelte's whitespace trimming.
 	const permitLine = $derived(
 		[
-			`Permit / ATP No. ${snapshot.bir.permitNo ?? '—'}`,
+			`PTI No. ${snapshot.bir.permitNo ?? '—'}`,
 			snapshot.bir.permitDateIssued ? `issued ${snapshot.bir.permitDateIssued}` : null
 		]
 			.filter(Boolean)
 			.join(' · ') + '.'
 	);
-	const printerLine = $derived(
-		snapshot.bir.accreditedPrinter
-			? `Printed by ${snapshot.bir.accreditedPrinter}` +
-					(snapshot.bir.accreditationNo
-						? ` (Accreditation No. ${snapshot.bir.accreditationNo}).`
-						: '.')
-			: null
-	);
 	const serialRangeLine = $derived(
 		snapshot.bir.serialRange
-			? `Authorized serial range ${snapshot.bir.serialRange.prefix} ${snapshot.bir.serialRange.from}–${snapshot.bir.serialRange.to}.`
+			? `Series ${snapshot.bir.serialRange.prefix} ${snapshot.bir.serialRange.from}–${snapshot.bir.serialRange.to}.`
 			: null
 	);
 	const t = $derived(snapshot.totals);
@@ -235,15 +227,11 @@
 
 		<footer class="af-legal">
 			{#if snapshot.bir.configured}
-				<p>{permitLine}{#if printerLine}&nbsp;{printerLine}{/if}</p>
+				<p>{permitLine}</p>
 				{#if serialRangeLine}<p>{serialRangeLine}</p>{/if}
 				{#if !vat}
 					<p class="af-legal-strong">THIS DOCUMENT IS NOT VALID FOR CLAIM OF INPUT TAX.</p>
 				{/if}
-				<p>
-					This {doc.typeLabel.toLowerCase()} shall be valid for five (5) years from the date of the
-					permit to use.
-				</p>
 			{:else}
 				<p class="af-legal-strong">
 					{#if doc.formattedNo}

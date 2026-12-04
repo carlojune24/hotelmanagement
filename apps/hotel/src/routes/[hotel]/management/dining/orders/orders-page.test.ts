@@ -220,7 +220,9 @@ describe.skipIf(!hasDb)('dining orders page: load and actions (live DB)', async 
 		const { placed } = await place(cashier, { venueId: venueA, orderType: 'dine_in', lines: [{ menuItemId: soda, quantity: 2 }] });
 		expect((await act('issueDocument', cashier, { orderId: placed.id, type: 'official_receipt' })).data.error).toMatch(/Take payment/);
 
-		const inv = await act('issueDocument', cashier, { orderId: placed.id, type: 'invoice', billToName: 'Acme Corp', billToTin: '123-456-789' });
+		// A buyer TIN needs the registered name and address too.
+		expect((await act('issueDocument', cashier, { orderId: placed.id, type: 'invoice', billToName: 'Acme Corp', billToTin: '123-456-789' })).data.error).toMatch(/address/);
+		const inv = await act('issueDocument', cashier, { orderId: placed.id, type: 'invoice', billToName: 'Acme Corp', billToTin: '123-456-789', billToAddress: '1 Main St, Cebu' });
 		expect(inv.issued).toMatchObject({ type: 'invoice' });
 		expect(inv.issued.formattedNo).toMatch(/^INV-\d+$/);
 		expect((await act('issueDocument', cashier, { orderId: placed.id, type: 'invoice' })).issued.id).toBe(inv.issued.id); // same one, not a second number

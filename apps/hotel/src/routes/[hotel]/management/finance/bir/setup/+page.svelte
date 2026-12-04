@@ -25,7 +25,7 @@
 	{#if data.configured}
 		<Badge variant="secondary">Compliant footer active</Badge>
 	{:else}
-		<Badge variant="outline">Disclaimer mode — set TIN, permit no. &amp; printer to enable the statutory footer</Badge>
+		<Badge variant="outline">Disclaimer mode — set TIN and PTI no. to enable the statutory footer</Badge>
 	{/if}
 </div>
 
@@ -81,14 +81,15 @@
 	</section>
 
 	<section class="rounded-xl border border-border p-5">
-		<h2 class="mb-3 text-sm font-semibold text-ink">Permit &amp; accredited printer</h2>
+		<h2 class="mb-1 text-sm font-semibold text-ink">Permit</h2>
+		<p class="mb-3 text-xs text-ink-muted">The PTI number and date print in every invoice footer. The printer fields are for pre-printed booklets only and are not printed on system invoices.</p>
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div>
-				<Label class="text-xs" for="birPermitNo">BIR permit / ATP no.</Label>
+				<Label class="text-xs" for="birPermitNo">PTI (Permit to Issue e-invoice) no.</Label>
 				<Input id="birPermitNo" name="birPermitNo" value={s?.birPermitNo ?? ''} />
 			</div>
 			<div>
-				<Label class="text-xs" for="permitDateIssued">Permit date issued</Label>
+				<Label class="text-xs" for="permitDateIssued">PTI date issued</Label>
 				<Input id="permitDateIssued" name="permitDateIssued" type="date" value={s?.permitDateIssued ?? ''} />
 			</div>
 			<div>

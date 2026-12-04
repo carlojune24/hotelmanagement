@@ -45,6 +45,7 @@ import {
 	modifyBookingStay
 } from '$lib/server/booking-modify';
 import { getHoldDeadline, PENDING_ORDER_TTL_MINUTES } from '$lib/server/orders';
+import { DocumentError, getInvoiceBuyer, setInvoiceBuyer } from '$lib/server/finance/documents';
 import { saveUpload } from '$lib/server/uploads';
 import { StockError, suggestedKit } from '$lib/server/stock';
 import {
@@ -146,6 +147,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			securityDeposit,
 			scPwdClaim,
 			scPwdOptions,
+			invoiceBuyer: await getInvoiceBuyer(hotelId, { kind: 'room', bookingId: params.id }),
 			autoOpen:
 				actionHint === 'cancel' && cancelQuote
 					? 'cancel'
@@ -172,6 +174,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		return {
 			kind: 'hall' as const,
 			detail,
+			invoiceBuyer: await getInvoiceBuyer(hotelId, { kind: 'hall', hallBookingId: params.id }),
 			cancelQuote,
 			canMarkNoShow: false,
 			canAdmin,
@@ -514,6 +517,46 @@ export const actions: Actions = {
 			after: { fullName: parsed.data.fullName }
 		});
 		return { ok: 'Guest name updated.' };
+	},
+
+	/** Who the Invoice is made out to, when it isn't the guest (a company claiming input VAT). */
+	setInvoiceBuyer: async (event) => {
+		requireCap(event.locals.user, event.locals.role, 'folio:write');
+		const hotelId = event.locals.hotel!.id;
+		if (event.params.kind !== 'room' && event.params.kind !== 'hall') return fail(404, { error: 'Booking not found.' });
+		const detail =
+			event.params.kind === 'room'
+				? await getRoomBookingDetail(hotelId, event.params.id)
+				: await getHallBookingDetail(hotelId, event.params.id);
+		if (!detail) return fail(404, { error: 'Booking not found.' });
+
+		const parsed = z
+			.object({
+				name: z.string().trim().max(200).optional(),
+				address: z.string().trim().max(300).optional(),
+				tin: z.string().trim().max(40).optional()
+			})
+			.safeParse(Object.fromEntries(await event.request.formData()));
+		if (!parsed.success) return fail(400, { error: 'Check the buyer details.' });
+
+		try {
+			const { issuedInvoiceNo } = await setInvoiceBuyer(
+				hotelId,
+				event.params.kind === 'room'
+					? { kind: 'room', bookingId: event.params.id }
+					: { kind: 'hall', hallBookingId: event.params.id },
+				{ name: parsed.data.name ?? null, address: parsed.data.address ?? null, tin: parsed.data.tin ?? null },
+				event.locals.user ?? null
+			);
+			return {
+				ok: issuedInvoiceNo
+					? `Buyer saved. Invoice ${issuedInvoiceNo} was already issued: cancel it with a replacement in Finance → BIR → Documents to reissue it to this buyer.`
+					: 'Buyer saved. The invoice will be made out to them.'
+			};
+		} catch (e) {
+			if (e instanceof DocumentError) return fail(400, { error: e.message });
+			throw e;
+		}
 	},
 
 	updateSpecialRequests: async (event) => {

@@ -40,21 +40,15 @@
 
 	const permitLine = $derived(
 		[
-			`Permit/ATP No. ${snapshot.bir.permitNo ?? '—'}`,
+			`PTI No. ${snapshot.bir.permitNo ?? '—'}`,
 			snapshot.bir.permitDateIssued ? `issued ${snapshot.bir.permitDateIssued}` : null
 		]
 			.filter(Boolean)
 			.join(', ') + '.'
 	);
-	const printerLine = $derived(
-		snapshot.bir.accreditedPrinter
-			? `Printed by ${snapshot.bir.accreditedPrinter}` +
-					(snapshot.bir.accreditationNo ? ` (Accred. No. ${snapshot.bir.accreditationNo}).` : '.')
-			: null
-	);
 	const serialRangeLine = $derived(
 		snapshot.bir.serialRange
-			? `Authorized range ${snapshot.bir.serialRange.prefix} ${snapshot.bir.serialRange.from}–${snapshot.bir.serialRange.to}.`
+			? `Series ${snapshot.bir.serialRange.prefix} ${snapshot.bir.serialRange.from}–${snapshot.bir.serialRange.to}.`
 			: null
 	);
 
@@ -238,10 +232,8 @@
 	<div class="tr-legal">
 		{#if snapshot.bir.configured}
 			<p>{permitLine}</p>
-			{#if printerLine}<p>{printerLine}</p>{/if}
 			{#if serialRangeLine}<p>{serialRangeLine}</p>{/if}
 			{#if !vat}<p class="tr-legal-strong">NOT VALID FOR CLAIM OF INPUT TAX.</p>{/if}
-			<p>Valid for five (5) years from the date of the permit to use.</p>
 		{:else}
 			<p class="tr-legal-strong">
 				{#if doc.formattedNo}

@@ -52,6 +52,7 @@
 	let manualConfirmOpen = $state(false);
 	let reinstateOpen = $state(false);
 	let renameOpen = $state(false);
+	let buyerOpen = $state(false);
 	let renameName = $state('');
 	let requestsOpen = $state(false);
 	let requestsText = $state('');
@@ -332,6 +333,9 @@
 				href="{base}/print/invoice/for/{data.kind === 'room' ? 'booking' : 'hall'}/{page.params.id}"
 				target="_blank">Print invoice</Button
 			>
+			<Button variant="outline" size="sm" onclick={() => (buyerOpen = true)}>
+				{data.invoiceBuyer.name ? `Invoice to: ${data.invoiceBuyer.name}` : 'Invoice buyer'}
+			</Button>
 			{#if data.detail.siblings.length > 0}
 				<Button
 					variant="outline"
@@ -1694,6 +1698,52 @@
 			<div class="flex justify-end gap-2 pt-1">
 				<Button type="button" variant="ghost" onclick={() => (requestsOpen = false)}>Never mind</Button>
 				<Button type="submit">Save</Button>
+			</div>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={buyerOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Invoice buyer</Dialog.Title>
+			<Dialog.Description>
+				Fill this in when a company or another person, not the guest, needs the invoice. With a TIN,
+				the registered name and address are required. Leave everything blank to invoice the guest.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if data.invoiceBuyer.issuedInvoiceNo}
+			<p class="rounded-md border border-border bg-surface-2 p-3 text-sm text-ink-muted">
+				Invoice {data.invoiceBuyer.issuedInvoiceNo} is already issued and keeps its buyer. To change it,
+				save here, then cancel that invoice with a replacement in Finance → BIR → Documents.
+			</p>
+		{/if}
+		<form
+			method="POST"
+			action="?/setInvoiceBuyer"
+			use:enhance={() => {
+				return async ({ update, result }) => {
+					await update({ reset: false });
+					if (result.type === 'success') buyerOpen = false;
+				};
+			}}
+			class="space-y-4"
+		>
+			<div>
+				<Label for="buyer-name" class="text-xs">Registered name</Label>
+				<Input id="buyer-name" name="name" value={data.invoiceBuyer.name ?? ''} maxlength={200} class="mt-1" />
+			</div>
+			<div>
+				<Label for="buyer-tin" class="text-xs">TIN</Label>
+				<Input id="buyer-tin" name="tin" value={data.invoiceBuyer.tin ?? ''} maxlength={40} placeholder="000-000-000-00000" class="mt-1" />
+			</div>
+			<div>
+				<Label for="buyer-address" class="text-xs">Registered address</Label>
+				<Input id="buyer-address" name="address" value={data.invoiceBuyer.address ?? ''} maxlength={300} class="mt-1" />
+			</div>
+			<div class="flex justify-end gap-2 pt-1">
+				<Button type="button" variant="ghost" onclick={() => (buyerOpen = false)}>Never mind</Button>
+				<Button type="submit">Save buyer</Button>
 			</div>
 		</form>
 	</Dialog.Content>

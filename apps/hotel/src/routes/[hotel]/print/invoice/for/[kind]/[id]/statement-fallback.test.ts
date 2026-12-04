@@ -22,7 +22,7 @@ describe.skipIf(!hasDb)('invoice print falls back to a Statement of Account (liv
 	const { db } = await import('$lib/server/db/index');
 	const s = await import('$lib/server/db/schema/index');
 	const { mintRef } = await import('$lib/server/ids');
-	const { createDocumentSeries } = await import('$lib/server/finance/documents');
+	const { createDocumentSeries, setInvoiceBuyer } = await import('$lib/server/finance/documents');
 	const page = await import('./+page.server');
 
 	const tag = `soa-${Math.random().toString(36).slice(2, 10)}`;
@@ -32,6 +32,7 @@ describe.skipIf(!hasDb)('invoice print falls back to a Statement of Account (liv
 	afterAll(async () => {
 		if (!hotelId) return;
 		const ids = [hotelId];
+		await db.delete(s.auditLog).where(inArray(s.auditLog.hotelId, ids));
 		await db.delete(s.documents).where(inArray(s.documents.hotelId, ids));
 		await db.delete(s.documentSeries).where(inArray(s.documentSeries.hotelId, ids));
 		const folioIds = (await db.select({ id: s.folios.id }).from(s.folios).where(inArray(s.folios.hotelId, ids))).map((r) => r.id);
@@ -74,7 +75,11 @@ describe.skipIf(!hasDb)('invoice print falls back to a Statement of Account (liv
 		} as never;
 		const load = async () =>
 			(await page.load({ locals, params: { kind: 'booking', id: b!.id }, url: new URL('http://x/') } as never)) as {
-				snapshot: { document: { type: string; typeLabel: string; formattedNo: string }; bir: { configured: boolean } };
+				snapshot: {
+					document: { type: string; typeLabel: string; formattedNo: string; isReprint: boolean };
+					bir: { configured: boolean };
+					billTo: { name: string | null; address: string | null; tin: string | null };
+				};
 			};
 
 		const soa = await load();
@@ -82,9 +87,22 @@ describe.skipIf(!hasDb)('invoice print falls back to a Statement of Account (liv
 		expect(soa.snapshot.bir.configured).toBe(false);
 		expect(await db.select().from(s.documents).where(eq(s.documents.hotelId, hotelId))).toHaveLength(0);
 
+		// A company buyer set before the invoice is issued is what the invoice is made out to.
+		await expect(
+			setInvoiceBuyer(hotelId, { kind: 'room', bookingId: b!.id }, { name: 'Acme Corp', address: null, tin: '123456789000' }, null)
+		).rejects.toThrow(/address/);
+		await setInvoiceBuyer(hotelId, { kind: 'room', bookingId: b!.id }, { name: 'Acme Corp', address: '1 Main St, Cebu', tin: '123456789000' }, null);
+
 		await createDocumentSeries(hotelId, { type: 'invoice', prefix: 'INV', serialFrom: 1, serialTo: 20, atpOrPermitNo: null, dateRegistered: null, accreditedPrinter: null, accreditationNo: null, notes: null }, null);
 		const inv = await load();
 		expect(inv.snapshot.document.typeLabel).toBe('Invoice');
 		expect(inv.snapshot.document.formattedNo).not.toBe('');
+		expect(inv.snapshot.document.isReprint).toBe(false);
+		expect(inv.snapshot.billTo).toEqual({ name: 'Acme Corp', address: '1 Main St, Cebu', tin: '123-456-789-000' });
+
+		// The second print of the same invoice is a reprint, same number.
+		const again = await load();
+		expect(again.snapshot.document.formattedNo).toBe(inv.snapshot.document.formattedNo);
+		expect(again.snapshot.document.isReprint).toBe(true);
 	});
 });

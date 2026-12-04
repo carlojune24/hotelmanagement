@@ -359,7 +359,7 @@ describe.skipIf(!hasDb)('dining orders and finance (live DB)', async () => {
 			method: 'card',
 			referenceNo: 'REF-1',
 			documents: 'invoice',
-			billTo: { name: 'Acme Corp', tin: '123-456-789' }
+			billTo: { name: 'Acme Corp', tin: '123456789', address: '1 Main St' }
 		});
 		expect(paidInv.documents).toHaveLength(1);
 		expect(paidInv.documents[0]).toMatchObject({ type: 'invoice', orderCode: inv.code });

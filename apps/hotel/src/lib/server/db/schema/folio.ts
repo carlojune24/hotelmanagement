@@ -57,6 +57,10 @@ export const folios = pgTable(
 			.references(() => hallBookings.id, { onDelete: 'cascade' }),
 		status: folioStatus('status').notNull().default('open'),
 		closedAt: timestamp('closed_at', { withTimezone: true }),
+		/** Buyer on the Invoice when it isn't the guest (a company claiming input VAT). Null = the guest. */
+		billToName: text('bill_to_name'),
+		billToAddress: text('bill_to_address'),
+		billToTin: text('bill_to_tin'),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},

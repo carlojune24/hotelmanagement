@@ -182,6 +182,8 @@ export const documents = pgTable(
 		spoiledByUserId: uuid('spoiled_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 		spoiledAt: timestamp('spoiled_at', { withTimezone: true }),
 		spoilReason: text('spoil_reason'),
+		/** Set by the first print; every later print is marked REPRINT. */
+		firstPrintedAt: timestamp('first_printed_at', { withTimezone: true }),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},

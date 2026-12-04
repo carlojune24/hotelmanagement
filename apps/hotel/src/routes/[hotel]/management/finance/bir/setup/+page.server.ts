@@ -6,6 +6,7 @@ import { hotels } from '$lib/server/db/schema/index';
 import { requireCap } from '$lib/server/auth/rbac';
 import { writeAudit } from '$lib/server/audit';
 import { DocumentError, birConfigured, getBirSettings, upsertBirSettings } from '$lib/server/finance/documents';
+import { formatTin } from '$lib/tin';
 import type { Actions, PageServerLoad } from './$types';
 
 const nullableStr = (max: number) =>
@@ -15,6 +16,9 @@ const nullableStr = (max: number) =>
 		.trim()
 		.optional()
 		.transform((v) => (v && v.length ? v : null));
+
+const tinStr = (branchRequired: boolean) =>
+	nullableStr(40).refine((v) => v === null || formatTin(v, { branchRequired }) !== null).transform((v) => v && formatTin(v, { branchRequired }));
 
 const dateStr = z
 	.string()
@@ -66,7 +70,7 @@ export const actions: Actions = {
 		requireCap(event.locals.user, event.locals.role, 'hotel:admin');
 		const parsed = z
 			.object({
-				tin: nullableStr(40),
+				tin: tinStr(true),
 				isVatRegistered: z
 					.union([z.literal('on'), z.literal('true'), z.literal('false')])
 					.optional()
@@ -75,7 +79,7 @@ export const actions: Actions = {
 				birPermitNo: nullableStr(80),
 				permitDateIssued: dateStr,
 				accreditedPrinterName: nullableStr(200),
-				accreditedPrinterTin: nullableStr(40),
+				accreditedPrinterTin: tinStr(false),
 				accreditedPrinterAccreditationNo: nullableStr(80),
 				printerAccreditationDate: dateStr,
 				invoicePrefix: z.string().trim().max(12).default('INV'),
@@ -93,7 +97,16 @@ export const actions: Actions = {
 				thermalPaperWidthMm: z.coerce.number().int().refine((v) => v === 58 || v === 80).default(80)
 			})
 			.safeParse(Object.fromEntries(await event.request.formData()));
-		if (!parsed.success) return fail(400, { error: 'Check the BIR setup fields.' });
+		if (!parsed.success) {
+			const bad = parsed.error.issues.find((i) => i.path[0] === 'tin' || i.path[0] === 'accreditedPrinterTin');
+			return fail(400, {
+				error: !bad
+					? 'Check the BIR setup fields.'
+					: bad.path[0] === 'tin'
+						? 'The hotel TIN needs its branch code: 000-000-000-00000 (or 000-000-000-000).'
+						: 'The printer TIN must be 9 digits, optionally with its branch code.'
+			});
+		}
 
 		try {
 			await upsertBirSettings(event.locals.hotel!.id, parsed.data, event.locals.user ?? null);

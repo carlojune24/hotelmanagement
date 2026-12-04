@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/index';
 import {
@@ -27,6 +27,7 @@ import { writeAudit } from '../audit';
 import { businessDateFor } from './shared';
 import type { SessionUser } from '../auth/session';
 import type { Tx } from './shared';
+import { formatTin } from '$lib/tin';
 
 /** Anything the accountable-forms code refuses for a business reason (no active
  *  series, an exhausted range, a missing folio) — route actions surface `.message`. */
@@ -297,7 +298,8 @@ export async function upsertBirSettings(
 
 /** Whether the hotel's BIR identity is complete enough to print the statutory footer. */
 export function birConfigured(s: BirSettings | null): boolean {
-	return !!(s && s.tin && s.birPermitNo && s.accreditedPrinterName);
+	// A system-generated invoice (PTI) has no accredited printer, so it isn't required.
+	return !!(s && s.tin && s.birPermitNo);
 }
 
 // ---------------------------------------------------------------------------
@@ -560,6 +562,11 @@ export async function buildInvoiceSnapshot(
 	const folio = await getFolioDetail(hotelId, target);
 	const orderId = await getOrderIdForTarget(target);
 	const go = orderId ? await guestAndOrder(orderId) : null;
+	const [buyer] = await db
+		.select({ billToName: folios.billToName, billToAddress: folios.billToAddress, billToTin: folios.billToTin })
+		.from(folios)
+		.where(eq(folios.id, folio.folioId))
+		.limit(1);
 
 	let stayDates: string | null = null;
 	let bookingRef: string | null = null;
@@ -730,9 +737,9 @@ export async function buildInvoiceSnapshot(
 			isReprint: false
 		},
 		billTo: {
-			name: go?.guestName ?? null,
-			address: go?.guestPhone ?? null,
-			tin: null
+			name: buyer?.billToName ?? go?.guestName ?? null,
+			address: buyer?.billToAddress ?? null,
+			tin: buyer?.billToTin ?? null
 		},
 		reference: {
 			folioRef: folio.folioId.slice(0, 8).toUpperCase(),
@@ -840,7 +847,7 @@ export async function buildReceiptSnapshot(
 			preparedBy: null,
 			isReprint: false
 		},
-		billTo: { name: go.guestName, address: go.guestPhone ?? null, tin: null },
+		billTo: { name: go.guestName, address: null, tin: null },
 		reference: {
 			folioRef: pay.folioId ? pay.folioId.slice(0, 8).toUpperCase() : null,
 			bookingRef: null,
@@ -877,6 +884,64 @@ export async function buildReceiptSnapshot(
 		amountInWords: amountInWords(amount),
 		scPwd
 	};
+}
+
+export interface InvoiceBuyer {
+	name: string | null;
+	address: string | null;
+	tin: string | null;
+}
+
+/** The buyer set for a booking's Invoice (all null = the guest), plus its live Invoice number, if issued. */
+export async function getInvoiceBuyer(
+	hotelId: string,
+	target: FolioTarget
+): Promise<InvoiceBuyer & { issuedInvoiceNo: string | null }> {
+	// Read-only: a booking page view must not create a folio, so no getFolioDetail here.
+	const [f] = await db
+		.select({ id: folios.id, name: folios.billToName, address: folios.billToAddress, tin: folios.billToTin })
+		.from(folios)
+		.where(
+			and(
+				eq(folios.hotelId, hotelId),
+				target.kind === 'room' ? eq(folios.bookingId, target.bookingId) : eq(folios.hallBookingId, target.hallBookingId)
+			)
+		)
+		.limit(1);
+	const [inv] = f
+		? await db
+				.select({ no: documents.formattedNo })
+				.from(documents)
+				.where(and(eq(documents.folioId, f.id), eq(documents.type, 'invoice'), eq(documents.status, 'issued')))
+				.limit(1)
+		: [];
+	return { name: f?.name ?? null, address: f?.address ?? null, tin: f?.tin ?? null, issuedInvoiceNo: inv?.no ?? null };
+}
+
+/** Sets who a booking's Invoice is made out to. An Invoice already issued keeps its frozen buyer:
+ *  the caller is told its number so staff can cancel it with a replacement. */
+export async function setInvoiceBuyer(
+	hotelId: string,
+	target: FolioTarget,
+	input: InvoiceBuyer,
+	actor: SessionUser | null
+): Promise<{ issuedInvoiceNo: string | null }> {
+	const clean = (v: string | null) => v?.trim() || null;
+	const checked = checkBillTo({ name: clean(input.name), address: clean(input.address), tin: clean(input.tin) });
+	const before = await getInvoiceBuyer(hotelId, target);
+	const folio = await getFolioDetail(hotelId, target);
+	const after = { billToName: checked?.name ?? null, billToAddress: checked?.address ?? null, billToTin: checked?.tin ?? null };
+	await db.update(folios).set({ ...after, updatedAt: new Date() }).where(eq(folios.id, folio.folioId));
+	await writeAudit({
+		hotelId,
+		actor,
+		action: 'bir.set_invoice_buyer',
+		entityType: target.kind === 'room' ? 'booking' : 'hall_booking',
+		entityId: target.kind === 'room' ? target.bookingId : target.hallBookingId,
+		before: { name: before.name, address: before.address, tin: before.tin },
+		after
+	});
+	return { issuedInvoiceNo: before.issuedInvoiceNo };
 }
 
 // ---------------------------------------------------------------------------
@@ -943,6 +1008,7 @@ export async function issueInvoice(
 				hallBookingId: target.kind === 'hall' ? target.hallBookingId : null,
 				billToName: snapshot.billTo.name,
 				billToAddress: snapshot.billTo.address,
+				billToTin: snapshot.billTo.tin,
 				snapshot,
 				issuedByUserId: actor?.id ?? null
 			})
@@ -1065,6 +1131,18 @@ export interface DiningBillTo {
 	name?: string | null;
 	address?: string | null;
 	tin?: string | null;
+}
+
+/** A buyer who gives a TIN is claiming input VAT: BIR wants their registered name and address too
+ *  (RR 7-2024, VAT-registered buyer). Without a TIN nothing is required. Returns the TIN formatted. */
+export function checkBillTo(b: DiningBillTo | undefined): DiningBillTo | undefined {
+	if (!b?.tin?.trim()) return b;
+	const tin = formatTin(b.tin);
+	if (!tin) throw new DocumentError('Buyer TIN must be 9 digits, optionally with its branch code (000-000-000-00000).');
+	if (!b.name?.trim() || !b.address?.trim()) {
+		throw new DocumentError('A buyer with a TIN also needs their registered name and address on the invoice.');
+	}
+	return { ...b, tin };
 }
 
 /**
@@ -1212,6 +1290,7 @@ export async function issueDiningDocument(
 	actor: SessionUser | null,
 	opts: { billTo?: DiningBillTo } = {}
 ): Promise<IssuedDocument> {
+	const billTo = checkBillTo(opts.billTo);
 	const [existing] = await db
 		.select()
 		.from(documents)
@@ -1261,7 +1340,7 @@ export async function issueDiningDocument(
 
 	const settings = await getBirSettings(hotelId);
 	const padWidth = settings?.serialPadWidth ?? 6;
-	const snapshot = await buildDiningSnapshot(hotelId, orderId, type, { billTo: opts.billTo, appliedToInvoiceNo });
+	const snapshot = await buildDiningSnapshot(hotelId, orderId, type, { billTo, appliedToInvoiceNo });
 
 	const row = await db.transaction(async (tx) => {
 		const alloc = await allocateSerial(tx, hotelId, type, padWidth);
@@ -1364,6 +1443,18 @@ export interface DocumentForRender {
 	snapshot: DocumentSnapshot;
 }
 
+/** Every render of a document is a print. The first one is the ORIGINAL; any later one is marked
+ *  REPRINT. The conditional update makes two simultaneous first prints yield one ORIGINAL. */
+async function stampPrint(row: IssuedDocument): Promise<DocumentForRender> {
+	const first = await db
+		.update(documents)
+		.set({ firstPrintedAt: new Date() })
+		.where(and(eq(documents.id, row.id), isNull(documents.firstPrintedAt)))
+		.returning({ id: documents.id });
+	const snap = row.snapshot as DocumentSnapshot;
+	return { document: row, snapshot: { ...snap, document: { ...snap.document, isReprint: first.length === 0 } } };
+}
+
 export async function getDocumentForRender(
 	hotelId: string,
 	documentId: string
@@ -1374,7 +1465,7 @@ export async function getDocumentForRender(
 		.where(and(eq(documents.id, documentId), eq(documents.hotelId, hotelId)))
 		.limit(1);
 	if (!row) return null;
-	return { document: row, snapshot: row.snapshot as DocumentSnapshot };
+	return stampPrint(row);
 }
 
 /** Lazily issues the Invoice for a folio if none exists yet, then returns it for rendering. */
@@ -1383,8 +1474,7 @@ export async function getOrIssueInvoiceForTarget(
 	target: FolioTarget,
 	actor: SessionUser | null
 ): Promise<DocumentForRender> {
-	const doc = await issueInvoice(hotelId, target, actor);
-	return { document: doc, snapshot: doc.snapshot as DocumentSnapshot };
+	return stampPrint(await issueInvoice(hotelId, target, actor));
 }
 
 export async function getOrIssueReceiptForPayment(
@@ -1392,8 +1482,7 @@ export async function getOrIssueReceiptForPayment(
 	paymentId: string,
 	actor: SessionUser | null
 ): Promise<DocumentForRender> {
-	const doc = await issueOfficialReceipt(hotelId, paymentId, actor);
-	return { document: doc, snapshot: doc.snapshot as DocumentSnapshot };
+	return stampPrint(await issueOfficialReceipt(hotelId, paymentId, actor));
 }
 
 /**
