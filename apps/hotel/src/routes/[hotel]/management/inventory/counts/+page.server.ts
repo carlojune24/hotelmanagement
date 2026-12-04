@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireCap } from '$lib/server/auth/rbac';
-import { listCounts, startCount, StockError } from '$lib/server/stock';
+import { discardCount, listCounts, startCount, StockError } from '$lib/server/stock';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -23,5 +23,18 @@ export const actions: Actions = {
 			throw e;
 		}
 		redirect(303, `/${params.hotel}/management/inventory/counts/${id}`);
+	},
+
+	discard: async ({ locals, request }) => {
+		requireCap(locals.user, locals.role, 'inventory:write');
+		const id = z.string().uuid().safeParse((await request.formData()).get('id'));
+		if (!id.success) return fail(400, { error: 'That count was not found.' });
+		try {
+			await discardCount(locals.hotel!.id, id.data, locals.user);
+		} catch (e) {
+			if (e instanceof StockError) return fail(400, { error: e.message });
+			throw e;
+		}
+		return { discarded: true };
 	}
 };

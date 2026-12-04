@@ -21,6 +21,7 @@
 	];
 	let department = $state('hotel');
 	let busy = $state(false);
+	let confirmDiscard = $state(false);
 
 	const open = $derived(data.counts.find((c) => c.status === 'open'));
 	const done = $derived(data.counts.filter((c) => c.status === 'finished'));
@@ -56,6 +57,22 @@
 				<span class="text-sm font-medium text-ink">Continue</span>
 				<ChevronRightIcon class="size-4 text-ink-muted" aria-hidden="true" />
 			</a>
+			{#if data.inventory.canWrite}
+				<!-- A count's item list is fixed at start; discarding lets a new count pick up items added since. -->
+				<div class="mt-2 flex flex-wrap items-center gap-3">
+					{#if confirmDiscard}
+						<form method="POST" action="?/discard" use:enhance={() => async ({ update }) => { confirmDiscard = false; await update(); }} class="flex flex-wrap items-center gap-3">
+							<input type="hidden" name="id" value={open.id} />
+							<p class="text-sm text-ink">Discard this count? Nothing has been posted, so stock is unchanged.</p>
+							<Button type="submit" variant="destructive" class="">Discard count</Button>
+							<Button type="button" variant="ghost" class="" onclick={() => (confirmDiscard = false)}>Keep it</Button>
+						</form>
+					{:else}
+						<Button variant="ghost" size="sm" class="text-danger hover:text-danger" onclick={() => (confirmDiscard = true)}>Discard pending count</Button>
+						<span class="text-xs text-ink-muted">Items added after it started aren’t on it — discard and start again to include them.</span>
+					{/if}
+				</div>
+			{/if}
 		{:else if data.inventory.canWrite}
 			<form
 				method="POST"
