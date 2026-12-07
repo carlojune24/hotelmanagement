@@ -190,6 +190,7 @@ export const PERMISSION_SECTIONS = [
 	'Kitchen',
 	'Customer Support',
 	'Inventory',
+	'Promos',
 	'Settings',
 	'Across the app'
 ] as const;
@@ -282,6 +283,9 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 	{ cap: 'inventory:write', label: 'Receive stock, record waste and stock corrections', section: 'Inventory' },
 	{ cap: 'inventory:withdraw', label: 'Withdraw supplies for use (pens, tape, ink…)', section: 'Inventory' },
 	{ cap: 'inventory:manage', label: 'Add and edit stock items (name, department, unit, reorder level)', section: 'Inventory' },
+
+	{ cap: 'promo:manage', label: 'Create, edit and turn off promo codes (the Promos page)', section: 'Promos' },
+	{ cap: 'promo:apply', label: 'Apply a promo code on a dining check (paid or charged to a room)', section: 'Promos' },
 
 	{
 		cap: 'hotel:admin',

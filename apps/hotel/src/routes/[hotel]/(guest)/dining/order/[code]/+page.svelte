@@ -284,6 +284,12 @@
 						<span class="ledger-data text-sm">{peso(o.deliveryFeeCentavos)}</span>
 					</div>
 				{/if}
+				{#if o.promo}
+					<div class="flex gap-3 border-t border-[var(--ledger-rule)] py-3">
+						<span class="min-w-0 flex-1 font-medium">Promo <span class="ledger-data">{o.promo.code}</span></span>
+						<span class="ledger-data text-sm">−{peso(o.promo.discountCentavos)}</span>
+					</div>
+				{/if}
 				<div class="order-total">
 					<span>Total <span class="text-xs text-[var(--ledger-ink-muted)]">VAT included</span></span>
 					<span class="ledger-data text-lg">{peso(o.totalCentavos)}</span>

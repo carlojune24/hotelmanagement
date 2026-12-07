@@ -30,6 +30,8 @@ export interface DiningOrderEmailData {
 	deliveryAddress?: string | null;
 	/** A delivery fee already inside `totalCentavos`, listed as its own line. */
 	deliveryFeeCentavos?: number;
+	/** A promo already taken out of `totalCentavos`, listed as its own "less" line. */
+	promo?: { code: string; discountCentavos: number } | null;
 	/** 'paid' (online or at the cashier), or 'pay_at_venue'. */
 	payment: 'paid' | 'pay_at_venue';
 	remarks: string | null;
@@ -144,6 +146,7 @@ export function renderDiningOrder(data: DiningOrderEmailData): RenderedEmail {
 					<tr><td style="padding:20px 22px;">
 						<div style="font-family:${FONT_DATA};font-size:10px;letter-spacing:1px;text-transform:uppercase;color:${INK_MUTED};">${esc(data.venueTitle)}</div>
 						<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;">${itemRows}
+							${data.promo ? `<tr><td style="padding:8px 0;border-bottom:1px solid ${RULE};font-family:${FONT_BODY};font-size:14px;color:${INK};">Promo ${esc(data.promo.code)}</td><td style="padding:8px 0 8px 12px;border-bottom:1px solid ${RULE};text-align:right;font-family:${FONT_DATA};font-size:13px;color:${INK};white-space:nowrap;">−${esc(peso(data.promo.discountCentavos))}</td></tr>` : ''}
 							${fee > 0 ? `<tr><td style="padding:8px 0;border-bottom:1px solid ${RULE};font-family:${FONT_BODY};font-size:14px;color:${INK};">Delivery fee</td><td style="padding:8px 0 8px 12px;border-bottom:1px solid ${RULE};text-align:right;font-family:${FONT_DATA};font-size:13px;color:${INK};white-space:nowrap;">${esc(peso(fee))}</td></tr>` : ''}
 							<tr>
 								<td style="padding:12px 0 0;font-family:${FONT_BODY};font-size:15px;font-weight:600;color:${INK};">Total <span style="font-weight:400;font-size:12px;color:${INK_MUTED};">VAT included</span></td>
@@ -186,6 +189,7 @@ export function renderDiningOrder(data: DiningOrderEmailData): RenderedEmail {
 			...(i.remarks ? [`   "${i.remarks}"`] : [])
 		]),
 		...(fee > 0 ? [`Delivery fee  ${peso(fee)}`] : []),
+		...(data.promo ? [`Promo ${data.promo.code}  −${peso(data.promo.discountCentavos)}`] : []),
 		`Total (VAT included): ${peso(data.totalCentavos)}`,
 		data.payment === 'paid' ? 'Paid' : 'To pay at the restaurant',
 		...(data.remarks ? ['', `Note: ${data.remarks}`] : []),

@@ -1,4 +1,5 @@
 import { computeScPwdDiscount } from './sc-pwd-discount';
+import { splitProportional } from './room-split';
 
 /**
  * Dining discounts taken at settle. Shared by the server (which applies them) and the Settle dialog
@@ -8,8 +9,29 @@ import { computeScPwdDiscount } from './sc-pwd-discount';
  *   order (`claimants` of `diners`) gets it: that share's VAT is removed (it becomes VAT-exempt) and
  *   the % is taken off the share's VAT-exclusive amount. See `lib/sc-pwd-discount.ts`.
  * - `staff`: a plain % off the whole order; the VAT inside it shrinks with it.
+ * - `promo`: a promo code (Promos page) — a % or a fixed amount off, taken like `staff`. Its
+ *   centavos per order come from `promoShares` and are passed in as `amountCentavos`.
+ * Only one kind per order: a promo never stacks with Senior / PWD or staff.
  */
-export type DiningDiscountKind = 'sc_pwd' | 'staff';
+export type DiningDiscountKind = 'sc_pwd' | 'staff' | 'promo';
+
+/** A promo code's terms, as the Settle / Pay picker and the server both read them. */
+export interface DiningPromoTerms {
+	discountType: 'percentage' | 'fixed_amount';
+	discountBps: number | null;
+	discountAmountCentavos: number | null;
+}
+
+/** Each order's share of a promo, in centavos: a % is taken per order; a fixed amount is one
+ *  amount for everything settled together, split by order total. Never more than an order's total. */
+export function promoShares(promo: DiningPromoTerms, totals: number[]): number[] {
+	if (promo.discountType === 'percentage') {
+		return totals.map((t) => Math.min(t, Math.round((t * (promo.discountBps ?? 0)) / 10000)));
+	}
+	const sum = totals.reduce((a, b) => a + b, 0);
+	const amount = Math.max(0, Math.min(sum, promo.discountAmountCentavos ?? 0));
+	return sum > 0 ? splitProportional(amount, totals) : totals.map(() => 0);
+}
 
 export interface DiningClaimant {
 	/** Same values as the hotel's `sc_pwd_claimant_type`. Older rows have none (reported as "Senior / PWD"). */
@@ -38,12 +60,15 @@ export function computeDiningDiscount(
 	kind: DiningDiscountKind,
 	bps: number,
 	claimants = 1,
-	diners = 1
+	diners = 1,
+	/** `promo` only: this order's share, from `promoShares`. */
+	amountCentavos = 0
 ): DiningDiscountResult {
 	const total = order.totalCentavos;
 	const vat = order.vatCentavos;
-	if (kind === 'staff') {
-		const discountCentavos = Math.round((total * bps) / 10000);
+	if (kind === 'staff' || kind === 'promo') {
+		const discountCentavos =
+			kind === 'promo' ? Math.max(0, Math.min(total, amountCentavos)) : Math.round((total * bps) / 10000);
 		const netCentavos = total - discountCentavos;
 		const netVatCentavos = total > 0 ? Math.round((vat * netCentavos) / total) : 0;
 		return { discountCentavos, vatRemovedCentavos: 0, netCentavos, netVatCentavos, vatExemptCentavos: 0, shareCentavos: 0 };

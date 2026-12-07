@@ -302,6 +302,25 @@ describe.skipIf(!hasDb)('guest dining order pages (live DB)', async () => {
 		expect((await run(() => trackPage.actions.message!(trackEvent(hotelA, o.code, crypto.randomUUID(), { body: 'hi' })) as any)).status).toBe(400);
 		expect((await run(() => trackPage.actions.message!(trackEvent(hotelB, o.code, o.accessToken, { body: 'hi' })) as any)).status).toBe(400);
 	});
+	it('"Apply" on the promo field gives the terms of a dining code, and nothing for a Rooms-only or unknown code', async () => {
+		await db.insert(s.promoCodes).values([
+			{ hotelId: hotelA.id, code: 'EAT15', discountType: 'percentage', discountBps: 1500, appliesTo: 'dining', maxPerEmail: 2 },
+			{ hotelId: hotelA.id, code: 'SLEEP15', discountType: 'percentage', discountBps: 1500, appliesTo: 'rooms' }
+		]);
+		const check = (code: string) =>
+			run(() =>
+				orderPage.actions.promo!({
+					locals: as(hotelA),
+					params: { hotel: hotelA.slug },
+					url: new URL('http://shop.test/order'),
+					getClientAddress: () => '203.0.113.9',
+					request: { formData: async () => { const f = new FormData(); f.set('code', code); return f; } }
+				} as never) as any
+			);
+		expect(await check(' eat15 ')).toEqual({ promo: { code: 'EAT15', discountType: 'percentage', discountBps: 1500, discountAmountCentavos: null, needsEmail: true } });
+		for (const code of ['SLEEP15', 'NOPE']) expect((await check(code)).data.promoError).toMatch(/isn't valid for dining/);
+	});
+
 	it('offers delivery only where the venue delivers, and shows the fee the venue set', async () => {
 		expect((await loadOrder(hotelA, `?venue=${venue}`)).cfg).toMatchObject({ deliveryEnabled: false, deliveryFeeCentavos: 0 });
 		await setVenue(venue, { deliveryEnabled: true, deliveryFeeCentavos: 7_500 });

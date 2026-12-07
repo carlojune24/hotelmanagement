@@ -8,6 +8,8 @@ import { OrderError } from '$lib/server/dining-orders';
 import { loadOnlineOrderingConfig, placeOnlineOrder, startDiningCheckout } from '$lib/server/dining-online';
 import { getReservationForGuest } from '$lib/server/dining-reservations';
 import { FinanceError } from '$lib/server/finance/shared';
+import { findRedeemablePromoCode } from '$lib/server/promo-codes';
+import { promoGuessByIp, tooManyMessage } from '$lib/server/auth/rate-limit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -130,10 +132,43 @@ const placeSchema = z.object({
 	fulfilment: z.enum(['pickup', 'delivery']).optional(),
 	deliveryAddress: z.string().trim().max(300).optional(),
 	lines: z.array(lineSchema).min(1, 'Add at least one item to your order.').max(40),
+	promoCode: z.string().trim().max(40).optional(),
 	website: z.string().max(200).optional()
 });
 
+/** One bucket per hotel + visitor, shared with room checkout's guessing brake (only failed tries count). */
+function promoKey(event: Parameters<Actions['place']>[0]): string {
+	try {
+		return `${event.locals.hotel!.id}|${event.getClientAddress()}`;
+	} catch {
+		return `${event.locals.hotel!.id}|unknown`; // no client address (some adapters/tests)
+	}
+}
+
 export const actions: Actions = {
+	/** "Apply" on the promo field: the code's terms, so the page can show the new total. The order
+	 *  itself re-checks the code (and its limits) when it is placed. */
+	promo: async (event) => {
+		const key = promoKey(event);
+		const wait = promoGuessByIp.retryAfter(key);
+		if (wait > 0) return fail(429, { promoError: tooManyMessage(wait) });
+		const code = String((await event.request.formData()).get('code') ?? '').slice(0, 40);
+		const p = code.trim() ? await findRedeemablePromoCode(event.locals.hotel!.id, code, new Date(), 'dining') : null;
+		if (!p) {
+			if (code.trim()) promoGuessByIp.recordFailure(key);
+			return fail(400, { promoError: "That promo code isn't valid for dining orders." });
+		}
+		return {
+			promo: {
+				code: p.code,
+				discountType: p.discountType,
+				discountBps: p.discountBps,
+				discountAmountCentavos: p.discountAmountCentavos,
+				needsEmail: p.maxPerEmail != null
+			}
+		};
+	},
+
 	place: async (event) => {
 		const { locals, request, params, url } = event;
 		const hotel = locals.hotel!;
@@ -149,6 +184,10 @@ export const actions: Actions = {
 		const d = parsed.data;
 		// Honeypot: a real visitor never fills this field.
 		if (d.website) return fail(400, { error: 'Something went wrong. Please try again.' });
+		if (d.promoCode) {
+			const wait = promoGuessByIp.retryAfter(promoKey(event));
+			if (wait > 0) return fail(429, { error: tooManyMessage(wait) });
+		}
 
 		let placed;
 		try {
@@ -167,7 +206,8 @@ export const actions: Actions = {
 				payMode: d.payMode,
 				fulfilment: d.fulfilment,
 				deliveryAddress: d.deliveryAddress || null,
-				lines: d.lines
+				lines: d.lines,
+				promoCode: d.promoCode || null
 			});
 		} catch (e) {
 			if (e instanceof OrderError || e instanceof FinanceError) return fail(409, { error: e.message });

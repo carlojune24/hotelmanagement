@@ -26,7 +26,14 @@
 	}: {
 		open: boolean;
 		/** An order on the board, or a reservation's pre-order (the fields this dialog reads). */
-		order: Pick<PageData['orders'][number], 'id' | 'code' | 'tableLabel' | 'guestName' | 'totalCentavos' | 'vatCentavos'> | null;
+		order:
+			| (Pick<PageData['orders'][number], 'id' | 'code' | 'tableLabel' | 'guestName' | 'totalCentavos' | 'vatCentavos'> & {
+					/** Set when the order already carries a discount (a promo the guest typed online). */
+					discountKind?: string | null;
+					discountPromoCode?: string | null;
+					discountCentavos?: number;
+				})
+			| null;
 		shiftOpen: boolean;
 		slug: string;
 		inHouse: Pick<PageData['inHouse'][number], 'bookingId' | 'roomNumber' | 'guestName' | 'bookingCode'>[];
@@ -93,7 +100,7 @@
 	const roomBlocked = $derived(method === 'room' && !chosen);
 	// Card and e-wallets need the slip's approval no. / the wallet's reference no., like room payments.
 	const needsReference = $derived(method === 'card' || method === 'gcash' || method === 'maya');
-	const refBlocked = $derived((needsReference && !referenceNo.trim()) || (method !== 'room' && !discountReady));
+	const refBlocked = $derived((needsReference && !referenceNo.trim()) || !discountReady);
 	// What was actually paid, for the done screen (`order` refreshes to the net total too, but later).
 	let paidTotal = $state(0);
 </script>
@@ -185,7 +192,20 @@
 						<input type="hidden" name="bookingId" value={bookingId} />
 					</div>
 
-					<DiscountFields orders={[order]} off={method === 'room'} bind:discount bind:ready={discountReady} />
+					{#if order.discountKind}
+						<!-- One discount per order: it already has one, so nothing more is offered. -->
+						<input type="hidden" name="discountKind" value="none" />
+						<p class="rounded-lg border border-border px-3 py-2 text-xs text-ink-muted">
+							{#if order.discountKind === 'promo'}
+								Promo <span class="font-medium text-ink">{order.discountPromoCode}</span> already applied when the guest ordered
+								online (−{peso(order.discountCentavos ?? 0)}). Only one discount per bill.
+							{:else}
+								This order already has a discount. Only one discount per bill.
+							{/if}
+						</p>
+					{:else}
+						<DiscountFields orders={[order]} off={method === 'room'} bind:discount bind:ready={discountReady} />
+					{/if}
 
 					{#if method === 'room'}
 						<div>

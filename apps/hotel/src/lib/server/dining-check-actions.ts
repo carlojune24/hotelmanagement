@@ -23,7 +23,8 @@ const toCentavos = (php: number) => Math.round(php * 100);
 
 /** The discount fields `discount-fields.svelte` posts; spread into an action's form schema. */
 export const discountFields = {
-	discountKind: z.enum(['none', 'sc_pwd', 'staff']).default('none'),
+	discountKind: z.enum(['none', 'sc_pwd', 'staff', 'promo']).default('none'),
+	promoCode: z.string().trim().max(40).optional(),
 	diners: z.coerce.number().int().min(1).max(500).optional(),
 	// One per senior / PWD guest, as JSON [{ name, idNumber }] (the dialog builds the list).
 	claimants: z
@@ -43,11 +44,19 @@ export const discountFields = {
 };
 
 export function toDiscountChoice(d: {
-	discountKind: 'none' | 'sc_pwd' | 'staff';
+	discountKind: 'none' | 'sc_pwd' | 'staff' | 'promo';
 	claimants?: { type: 'senior_citizen' | 'pwd'; name: string; idNumber: string }[];
 	diners?: number;
+	promoCode?: string;
 }): DiningDiscountChoice | null {
-	return d.discountKind === 'none' ? null : { kind: d.discountKind, claimants: d.claimants, diners: d.diners };
+	return d.discountKind === 'none'
+		? null
+		: { kind: d.discountKind, claimants: d.claimants, diners: d.diners, promoCode: d.promoCode };
+}
+
+/** A promo on a dining check needs `promo:apply` (granted per role in Settings → Roles). */
+function requirePromoApply(event: RequestEvent, d: { discountKind: string }) {
+	if (d.discountKind === 'promo') requireCap(event.locals.user, event.locals.role, 'promo:apply');
 }
 
 export async function settleTableAction(event: RequestEvent) {
@@ -68,6 +77,7 @@ export async function settleTableAction(event: RequestEvent) {
 		})
 		.safeParse(Object.fromEntries(await event.request.formData()));
 	if (!parsed.success) return fail(400, { error: 'Check the payment details.' });
+	requirePromoApply(event, parsed.data);
 	try {
 		const r = await settleCheck({
 			hotelId: event.locals.hotel!.id,
@@ -165,6 +175,7 @@ export async function payOrderAction(event: RequestEvent) {
 		.safeParse({ ...raw, tenderedPhp: raw.tenderedPhp === '' ? undefined : raw.tenderedPhp });
 	if (!parsed.success) return fail(400, { error: 'Choose how the guest is paying.' });
 	const d = parsed.data;
+	requirePromoApply(event, d);
 	try {
 		const r = await payDiningOrder({
 			hotelId: event.locals.hotel!.id,
@@ -196,14 +207,16 @@ export async function payOrderAction(event: RequestEvent) {
 export async function chargeRoomAction(event: RequestEvent) {
 	requireCap(event.locals.user, event.locals.role, 'dining:write');
 	const parsed = z
-		.object({ orderId: recordId(), bookingId: recordId() })
+		.object({ orderId: recordId(), bookingId: recordId(), ...discountFields })
 		.safeParse(Object.fromEntries(await event.request.formData()));
 	if (!parsed.success) return fail(400, { error: 'Choose the guest to charge.' });
+	requirePromoApply(event, parsed.data);
 	try {
 		const r = await chargeDiningOrderToRoom({
 			hotelId: event.locals.hotel!.id,
 			orderId: parsed.data.orderId,
 			bookingId: parsed.data.bookingId,
+			discount: toDiscountChoice(parsed.data),
 			actor: event.locals.user
 		});
 		return { charged: { orderId: parsed.data.orderId, roomLabel: r.roomLabel, guestName: r.guestName } };

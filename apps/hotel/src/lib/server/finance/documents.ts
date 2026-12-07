@@ -1224,7 +1224,9 @@ export async function buildDiningSnapshot(
 			);
 			vatableGross = Math.round((vatableGross * (m - n)) / m);
 		} else {
-			lines.push({ description: `Less: Staff discount ${p}`, quantity: 1, unitPriceCentavos: -order.discountCentavos, amountCentavos: -order.discountCentavos, vatable: true });
+			// Staff or promo: a plain amount off the whole order; the VAT inside it shrinks with it.
+			const label = order.discountKind === 'promo' ? `Less: Promo ${order.discountPromoCode ?? ''}${order.discountBps ? ` ${p}` : ''}` : `Less: Staff discount ${p}`;
+			lines.push({ description: label, quantity: 1, unitPriceCentavos: -order.discountCentavos, amountCentavos: -order.discountCentavos, vatable: true });
 			vatableGross = before > 0 ? Math.round((vatableGross * gross) / before) : 0;
 		}
 		vat = order.vatCentavos;

@@ -14,6 +14,8 @@ export interface BillOrderInput {
 	deliveryFeeCentavos?: number;
 	/** A discount given at settle; `totalCentavos` is already net of it, so it prints as "Less:" lines. */
 	discountKind?: string | null;
+	/** 'promo' only: the code redeemed. */
+	discountPromoCode?: string | null;
 	discountBps?: number | null;
 	discountCentavos?: number;
 	discountVatRemovedCentavos?: number;
@@ -67,6 +69,7 @@ function discountLines(o: BillOrderInput): BillLine[] {
 	const less = (description: string, c: number): BillLine => ({ orderCode: o.code, description, quantity: 1, unitPriceCentavos: -c, lineTotalCentavos: -c });
 	const p = `${(o.discountBps ?? 0) / 100}%`;
 	if (o.discountKind === 'staff') return [less(`Less: Staff discount ${p}`, o.discountCentavos ?? 0)];
+	if (o.discountKind === 'promo') return [less(`Less: Promo ${o.discountPromoCode ?? ''}${o.discountBps ? ` ${p}` : ''}`, o.discountCentavos ?? 0)];
 	const share = o.discountGuests && o.discountDiners ? `, ${o.discountGuests} of ${o.discountDiners}` : '';
 	return [less(`Less: VAT exempt (senior / PWD share${share})`, o.discountVatRemovedCentavos ?? 0), less(`Less: Senior / PWD discount ${p}`, o.discountCentavos ?? 0)];
 }

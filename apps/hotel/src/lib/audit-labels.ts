@@ -268,7 +268,8 @@ export function detailOf(action: string, before: Json, after: Json): { detail: s
 			if (num(after.tenderedCentavos) != null) bits.push(`tendered ${peso(num(after.tenderedCentavos)!)}`);
 			if ((num(after.changeCentavos) ?? 0) > 0) bits.push(`change ${peso(num(after.changeCentavos)!)}`);
 			if ((num(after.discountCentavos) ?? 0) + (num(after.discountVatRemovedCentavos) ?? 0) > 0) {
-				bits.push(`${str(after.discountKind) === 'staff' ? 'staff' : 'senior / PWD'} discount ${peso((num(after.discountCentavos) ?? 0) + (num(after.discountVatRemovedCentavos) ?? 0))}`);
+				const k = str(after.discountKind);
+				bits.push(`${k === 'staff' ? 'staff' : k === 'promo' ? `promo ${str(after.promoCode) ?? ''}` : 'senior / PWD'} discount ${peso((num(after.discountCentavos) ?? 0) + (num(after.discountVatRemovedCentavos) ?? 0))}`);
 			}
 			amount = num(after.totalCentavos);
 			break;

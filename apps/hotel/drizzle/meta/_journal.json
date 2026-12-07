@@ -932,6 +932,13 @@
       "when": 1796269027603,
       "tag": "0132_invoice_reprint_buyer",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1796626333167,
+      "tag": "0133_promo_scope_dining",
+      "breakpoints": true
     }
   ]
 }

@@ -17,7 +17,8 @@ import type { SessionUser } from './auth/session';
 import type { PaymentMethod } from './finance/payments';
 import { chargeDiningOrderToRoom } from './dining-room-charge';
 import { OrderError, cancelDiningOrder, payDiningOrder, resolveDiningDiscount, type DiningDiscountChoice } from './dining-orders';
-import { computeDiningDiscount } from '../dining-discount';
+import { computeDiningDiscount, promoShares } from '../dining-discount';
+import { resolveDiningPromo } from './dining-promo';
 import { loadHolds } from './dining-reservations';
 import { HOLDING_STATUSES, localParts, zonedToUtc } from '../dining-slots';
 import { checkStage, summarizeCheck, type CheckOrderLite, type CheckSummary } from '../dining-checks';
@@ -189,7 +190,7 @@ export async function settleCheck(args: {
 	/** Card approval no. / GCash or Maya reference no.; one slip covers the whole table. */
 	referenceNo?: string | null;
 	bookingId?: string | null;
-	/** Taken off every unpaid order on the check; not for a room charge. */
+	/** Taken off every unpaid order on the check; only a promo may go on a room charge. */
 	discount?: DiningDiscountChoice | null;
 	/** What to issue for each order paid; see `payDiningOrder`. A room charge issues nothing. */
 	documents?: PayDocuments;
@@ -210,11 +211,20 @@ export async function settleCheck(args: {
 		throw new OrderError('An order on this table is still waiting to be accepted. Accept or decline it first.');
 	}
 	const unpaid = orders.filter((o) => o.status !== 'cancelled' && o.paymentStatus === 'unpaid');
-	if (args.discount && args.method === 'room') {
+	if (args.discount && args.discount.kind !== 'promo' && args.method === 'room') {
 		throw new OrderError('A discount can\'t go on a room charge. Take payment here, or apply it on the room bill.');
 	}
 	let dueOf = (o: DiningOrder) => o.totalCentavos;
-	if (args.discount) {
+	// A promo is one discount for the whole table: a fixed amount is split across its unpaid orders.
+	let discountOf = (_o: DiningOrder) => args.discount ?? null;
+	if (args.discount?.kind === 'promo') {
+		const promo = await resolveDiningPromo(args.hotelId, args.discount.promoCode, (m) => new OrderError(m));
+		const shares = promoShares(promo, unpaid.map((o) => o.totalCentavos));
+		const shareOf = new Map(unpaid.map((o, i) => [o.id, shares[i]!]));
+		discountOf = (o) => ({ ...args.discount!, promoCentavos: shareOf.get(o.id) ?? 0 });
+		dueOf = (o) => computeDiningDiscount(o, 'promo', 0, 1, 1, shareOf.get(o.id) ?? 0).netCentavos;
+		if (unpaid.some((o) => dueOf(o) <= 0)) throw new OrderError('That promo would cover the whole bill. Use a smaller promo, or none.');
+	} else if (args.discount) {
 		const [h] = await db.select({ config: hotels.config }).from(hotels).where(eq(hotels.id, args.hotelId)).limit(1);
 		const r = resolveDiningDiscount(h?.config, args.discount);
 		const kind = args.discount.kind;
@@ -234,7 +244,7 @@ export async function settleCheck(args: {
 	const documentErrors: string[] = [];
 	for (const o of unpaid) {
 		if (args.method === 'room') {
-			await chargeDiningOrderToRoom({ hotelId: args.hotelId, orderId: o.id, bookingId: args.bookingId!, actor: args.actor ?? null });
+			await chargeDiningOrderToRoom({ hotelId: args.hotelId, orderId: o.id, bookingId: args.bookingId!, discount: discountOf(o), actor: args.actor ?? null });
 		} else {
 			const paid = await payDiningOrder({
 				hotelId: args.hotelId,
@@ -242,7 +252,7 @@ export async function settleCheck(args: {
 				method: args.method,
 				// The change is worked out for the table as a whole; each order is tendered exactly.
 				tenderedCentavos: args.method === 'cash' ? dueOf(o) : null,
-				discount: args.discount ?? null,
+				discount: discountOf(o),
 				referenceNo: args.referenceNo,
 				documents: args.documents,
 				billTo: args.billTo,
@@ -272,6 +282,7 @@ export async function settleCheck(args: {
 				changeCentavos,
 				bookingId: args.method === 'room' ? (args.bookingId ?? null) : null,
 				discountKind: args.discount?.kind ?? null,
+				promoCode: args.discount?.kind === 'promo' ? (args.discount.promoCode ?? null) : null,
 				documents: documents.map((d) => d.formattedNo),
 				documentError: documentErrors[0] ?? null
 			}

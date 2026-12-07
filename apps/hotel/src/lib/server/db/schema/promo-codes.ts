@@ -1,8 +1,9 @@
-import { relations } from 'drizzle-orm';
-import { bigint, boolean, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { relations, sql } from 'drizzle-orm';
+import { bigint, boolean, check, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, deletedAt, pk, updatedAt } from './_shared';
 import { hotels } from './hotels';
 import { bookings } from './bookings';
+import { diningOrders } from './dining';
 import { users } from './auth';
 
 /** A real, guest-facing coupon — unlike the old (removed) `rate_plans.promo_code` model,
@@ -11,6 +12,8 @@ import { users } from './auth';
  *  `lib/server/promo-codes.ts`'s `normalizePromoCode`) so uniqueness and matching are a plain
  *  equality check, no functional index needed. */
 export const promoDiscountType = pgEnum('promo_discount_type', ['percentage', 'fixed_amount']);
+/** Where a code can be redeemed: online room checkout, a dining check, or both. */
+export const promoScope = pgEnum('promo_scope', ['rooms', 'dining', 'both']);
 
 export const promoCodes = pgTable(
 	'promo_codes',
@@ -36,6 +39,8 @@ export const promoCodes = pgTable(
 		maxRedemptions: integer('max_redemptions'),
 		/** Most orders any one guest email may redeem it on. Null = unlimited. */
 		maxPerEmail: integer('max_per_email'),
+		/** Existing codes predate dining promos, so the column default is 'rooms'. */
+		appliesTo: promoScope('applies_to').notNull().default('rooms'),
 		isActive: boolean('is_active').notNull().default(true),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
@@ -63,9 +68,9 @@ export const promoRedemptions = pgTable(
 		promoCodeId: uuid('promo_code_id')
 			.notNull()
 			.references(() => promoCodes.id, { onDelete: 'restrict' }),
-		bookingId: uuid('booking_id')
-			.notNull()
-			.references(() => bookings.id, { onDelete: 'cascade' }),
+		/** Exactly one of `bookingId` (online room checkout) or `diningOrderId` (a dining check) is set. */
+		bookingId: uuid('booking_id').references(() => bookings.id, { onDelete: 'cascade' }),
+		diningOrderId: uuid('dining_order_id').references(() => diningOrders.id, { onDelete: 'cascade' }),
 		/** Snapshot of the code text as redeemed — survives the parent `promo_codes` row being
 		 *  renamed/edited later, same snapshot posture `bookings.*Centavos` already uses. */
 		code: text('code').notNull(),
@@ -87,7 +92,9 @@ export const promoRedemptions = pgTable(
 	(t) => [
 		index('promo_redemptions_hotel_idx').on(t.hotelId),
 		index('promo_redemptions_booking_idx').on(t.bookingId),
-		index('promo_redemptions_promo_code_idx').on(t.promoCodeId)
+		index('promo_redemptions_promo_code_idx').on(t.promoCodeId),
+		index('promo_redemptions_dining_order_idx').on(t.diningOrderId),
+		check('promo_redemptions_one_target', sql`num_nonnulls(${t.bookingId}, ${t.diningOrderId}) = 1`)
 	]
 );
 
@@ -100,6 +107,7 @@ export const promoRedemptionsRelations = relations(promoRedemptions, ({ one }) =
 	hotel: one(hotels, { fields: [promoRedemptions.hotelId], references: [hotels.id] }),
 	promoCode: one(promoCodes, { fields: [promoRedemptions.promoCodeId], references: [promoCodes.id] }),
 	booking: one(bookings, { fields: [promoRedemptions.bookingId], references: [bookings.id] }),
+	diningOrder: one(diningOrders, { fields: [promoRedemptions.diningOrderId], references: [diningOrders.id] }),
 	voidedBy: one(users, { fields: [promoRedemptions.voidedByUserId], references: [users.id] })
 }));
 

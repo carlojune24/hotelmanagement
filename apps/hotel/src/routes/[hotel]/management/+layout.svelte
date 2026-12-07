@@ -35,6 +35,7 @@
 	import ChefHatIcon from '@lucide/svelte/icons/chef-hat';
 	import PackageIcon from '@lucide/svelte/icons/package';
 	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
+	import TicketPercentIcon from '@lucide/svelte/icons/ticket-percent';
 
 	let { data, children }: { data: LayoutData; children: import('svelte').Snippet } = $props();
 
@@ -140,6 +141,12 @@
 				label: can('finance:read') ? 'Finance' : 'Expenses',
 				icon: WalletIcon,
 				show: can('finance:read') || can('expense:read')
+			},
+			{
+				seg: 'promos',
+				label: 'Promos',
+				icon: TicketPercentIcon,
+				show: can('promo:manage') || can('hotel:admin') || isAdmin
 			},
 			{
 				seg: 'settings/audit',

@@ -17,7 +17,9 @@ import type { SessionUser } from './auth/session';
 import { businessDateFor } from './finance/shared';
 import { ensureFolio, voidFolioCharge, FolioError } from './folio';
 import { hotels } from './db/schema/index';
-import { OrderError } from './dining-orders';
+import { OrderError, type DiningDiscountChoice } from './dining-orders';
+import { computeDiningDiscount, promoShares } from '$lib/dining-discount';
+import { redeemDiningPromo, resolveDiningPromo } from './dining-promo';
 import { vatPortion } from '$lib/dining-orders';
 
 type Actor = SessionUser | null;
@@ -181,10 +183,16 @@ export async function chargeDiningOrderToRoom(args: {
 	hotelId: string;
 	orderId: string;
 	bookingId: string;
+	/** Only a promo can go on a room charge (Senior / PWD and staff are given on the room bill). */
+	discount?: DiningDiscountChoice | null;
 	actor: Actor;
 }): Promise<{ chargeId: string; roomLabel: string; guestName: string; bookingCode: string }> {
 	const inHouse = (await listInHouseGuests(args.hotelId)).find((g) => g.bookingId === args.bookingId);
 	if (!inHouse) throw new OrderError('That guest is not checked in, so their room cannot be charged.');
+	if (args.discount && args.discount.kind !== 'promo') {
+		throw new OrderError("Only a promo can go on a room charge. Take payment here for a Senior / PWD or staff discount.");
+	}
+	const promo = args.discount ? await resolveDiningPromo(args.hotelId, args.discount.promoCode, (m) => new OrderError(m)) : null;
 
 	const [hotel] = await db.select({ timezone: hotels.timezone }).from(hotels).where(eq(hotels.id, args.hotelId)).limit(1);
 	const businessDate = businessDateFor(hotel?.timezone ?? 'Asia/Manila');
@@ -203,6 +211,15 @@ export async function chargeDiningOrderToRoom(args: {
 			if (order.paymentStatus === 'room_charged') throw new OrderError('This order is already charged to a room.');
 			if (order.paymentStatus !== 'unpaid') throw new OrderError('This order has already been paid.');
 			if (order.totalCentavos <= 0) throw new OrderError('This order has nothing to charge.');
+			if (promo && order.discountKind) throw new OrderError('This order already has a discount. Only one discount per order.');
+			// An unpaid order is always at full price; a promo is taken off it here, and the room bill gets the rest.
+			const d = promo
+				? computeDiningDiscount(order, 'promo', 0, 1, 1, args.discount?.promoCentavos ?? promoShares(promo, [order.totalCentavos])[0]!)
+				: null;
+			if (d && d.netCentavos <= 0) throw new OrderError('That promo would cover the whole bill. Use a smaller promo, or none.');
+			const net = d?.netCentavos ?? order.totalCentavos;
+			const netVat = d?.netVatCentavos ?? order.vatCentavos;
+			if (promo && d) await redeemDiningPromo(tx, args.hotelId, promo, order, d.discountCentavos, (m) => new OrderError(m));
 
 			const folioId = await ensureFolio(tx, args.hotelId, { kind: 'room', bookingId: args.bookingId });
 			const [folio] = await tx.select({ status: folios.status }).from(folios).where(eq(folios.id, folioId)).limit(1);
@@ -213,12 +230,12 @@ export async function chargeDiningOrderToRoom(args: {
 				.insert(folioCharges)
 				.values({
 					folioId,
-					description: `Dining ${order.code}${venue ? `, ${venue.title}` : ''}`,
+					description: `Dining ${order.code}${venue ? `, ${venue.title}` : ''}${promo ? ` (promo ${promo.code})` : ''}`,
 					quantity: 1,
 					// Menu prices include VAT: show the VAT-exclusive base plus the VAT, so the line still totals the order.
-					unitPriceCentavos: order.totalCentavos - order.vatCentavos,
-					taxCentavos: order.vatCentavos,
-					totalCentavos: order.totalCentavos,
+					unitPriceCentavos: net - netVat,
+					taxCentavos: netVat,
+					totalCentavos: net,
 					source: 'dining',
 					diningOrderId: order.id,
 					addedByUserId: args.actor?.id ?? null
@@ -234,6 +251,17 @@ export async function chargeDiningOrderToRoom(args: {
 					folioChargeId: charge!.id,
 					businessDate,
 					guestName: order.guestName ?? inHouse.guestName,
+					...(d && promo
+						? {
+								totalCentavos: d.netCentavos,
+								vatCentavos: d.netVatCentavos,
+								discountVatBeforeCentavos: order.vatCentavos,
+								discountKind: 'promo',
+								discountPromoCode: promo.code,
+								discountBps: promo.discountBps,
+								discountCentavos: d.discountCentavos
+							}
+						: {}),
 					updatedAt: new Date()
 				})
 				.where(eq(diningOrders.id, order.id));
@@ -252,7 +280,8 @@ export async function chargeDiningOrderToRoom(args: {
 					room: inHouse.roomNumber,
 					folioId,
 					chargeId: charge!.id,
-					totalCentavos: order.totalCentavos
+					totalCentavos: net,
+					...(d && promo ? { grossCentavos: order.totalCentavos, promoCode: promo.code, discountCentavos: d.discountCentavos } : {})
 				}
 			});
 			return charge!.id;

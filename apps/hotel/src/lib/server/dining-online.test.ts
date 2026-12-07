@@ -290,6 +290,65 @@ describe.skipIf(!hasDb)('online dining orders (live DB)', async () => {
 		await expect(on.startDiningCheckout({ hotelId: hotelB.id, orderId: venuePay.id, hotelName: 'x', successUrl: 'a', cancelUrl: 'b' })).rejects.toThrow(/could not be found/);
 	});
 
+	// ---- promo codes -------------------------------------------------------------------
+
+	const mkPromo = async (code: string, over: Partial<typeof s.promoCodes.$inferInsert> = {}) =>
+		(await db.insert(s.promoCodes).values({ hotelId: hotelA.id, code, discountType: 'percentage', discountBps: 1000, appliesTo: 'both', ...over }).returning())[0]!;
+
+	it('takes a promo off an online order before payment, and PayMongo charges the reduced total', async () => {
+		await mkPromo('ONLINE10');
+		const placed = await place({ promoCode: 'online10', lines: [{ menuItemId: adobo, quantity: 2, addonIds: [rice] }, { menuItemId: soda, quantity: 1 }] });
+		expect(placed.totalCentavos).toBe(52_200); // 580 less 10%
+		const [row] = await db.select().from(s.diningOrders).where(eq(s.diningOrders.id, placed.id));
+		expect(row).toMatchObject({ totalCentavos: 52_200, discountKind: 'promo', discountPromoCode: 'ONLINE10', discountCentavos: 5_800 });
+
+		await on.startDiningCheckout({ hotelId: hotelA.id, orderId: placed.id, hotelName: 'x', successUrl: 'a', cancelUrl: 'b' });
+		const attrs = mocks.client.createCheckoutSession.mock.calls[0]![0] as any;
+		expect(attrs.line_items.reduce((sum: number, l: any) => sum + l.amount * l.quantity, 0)).toBe(52_200);
+		const view = await on.getOrderForGuest(hotelA.id, TZ, placed.code, placed.accessToken);
+		expect(view?.promo).toEqual({ code: 'ONLINE10', discountCentavos: 5_800 });
+	});
+
+	it('refuses a Rooms-only code, and needs an email for a code with a per-guest limit', async () => {
+		await mkPromo('STAYONLY', { appliesTo: 'rooms' });
+		await expect(place({ promoCode: 'STAYONLY' })).rejects.toThrow(/isn't valid for this order/);
+		await mkPromo('ONEEACH', { maxPerEmail: 1 });
+		await expect(place({ promoCode: 'ONEEACH', guestEmail: '' })).rejects.toThrow(/Enter your email/);
+		await place({ promoCode: 'ONEEACH', guestEmail: 'Once@Example.test' });
+		// the same email (any case) has used it; another email still can
+		await expect(place({ promoCode: 'ONEEACH', guestEmail: 'once@example.test' })).rejects.toThrow(/isn't valid for this order/);
+		await place({ promoCode: 'ONEEACH', guestEmail: 'twice@example.test' });
+	});
+
+	it('gives the use back when an unpaid online order is cancelled', async () => {
+		const p = await mkPromo('BACKAGAIN', { maxRedemptions: 1 });
+		const first = await place({ promoCode: 'BACKAGAIN' });
+		await expect(place({ promoCode: 'BACKAGAIN' })).rejects.toThrow(/isn't valid for this order/);
+		await on.cancelDiningOrderAsGuest(hotelA.id, first.code, first.accessToken);
+		const { countPromoUses } = await import('./promo-codes');
+		expect((await countPromoUses([p.id])).get(p.id) ?? 0).toBe(0);
+		await place({ promoCode: 'BACKAGAIN' });
+	});
+
+	it('a pay-at-the-restaurant order keeps its promo: the cashier takes the reduced total, no second discount, and a void keeps it', async () => {
+		await setVenue({ onlinePayment: 'online_or_venue' });
+		try {
+			await mkPromo('ATVENUE', { discountType: 'fixed_amount', discountBps: null, discountAmountCentavos: 5_000 });
+			const placed = await place({ payMode: 'venue', promoCode: 'ATVENUE' });
+			expect(placed.totalCentavos).toBe(20_000);
+			await expect(
+				o.payDiningOrder({ hotelId: hotelA.id, orderId: placed.id, method: 'card', referenceNo: 'R1', documents: 'none', discount: { kind: 'staff' } })
+			).rejects.toThrow(/already has a promo/);
+			const paid = await o.payDiningOrder({ hotelId: hotelA.id, orderId: placed.id, method: 'card', referenceNo: 'R1', documents: 'none' });
+			expect(paid.totalCentavos).toBe(20_000);
+			await o.voidDiningOrderPayment({ hotelId: hotelA.id, orderId: placed.id, reason: 'test', actor: null });
+			const [row] = await db.select().from(s.diningOrders).where(eq(s.diningOrders.id, placed.id));
+			expect(row).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 20_000, discountKind: 'promo', discountPromoCode: 'ATVENUE' });
+		} finally {
+			await setVenue({ onlinePayment: 'online_only' });
+		}
+	});
+
 	// ---- the webhook -------------------------------------------------------------------
 
 	it('confirms a payment from the webhook: releases the order, posts dining revenue, issues the receipt, emails the guest', async () => {
