@@ -300,7 +300,7 @@ describe.skipIf(!hasDb)('online dining orders (live DB)', async () => {
 		const placed = await place({ promoCode: 'online10', lines: [{ menuItemId: adobo, quantity: 2, addonIds: [rice] }, { menuItemId: soda, quantity: 1 }] });
 		expect(placed.totalCentavos).toBe(52_200); // 580 less 10%
 		const [row] = await db.select().from(s.diningOrders).where(eq(s.diningOrders.id, placed.id));
-		expect(row).toMatchObject({ totalCentavos: 52_200, discountKind: 'promo', discountPromoCode: 'ONLINE10', discountCentavos: 5_800 });
+		expect(row).toMatchObject({ totalCentavos: 52_200, discountKind: null, discountPromoCode: 'ONLINE10', promoDiscountCentavos: 5_800, promoPlaced: true });
 
 		await on.startDiningCheckout({ hotelId: hotelA.id, orderId: placed.id, hotelName: 'x', successUrl: 'a', cancelUrl: 'b' });
 		const attrs = mocks.client.createCheckoutSession.mock.calls[0]![0] as any;
@@ -330,20 +330,21 @@ describe.skipIf(!hasDb)('online dining orders (live DB)', async () => {
 		await place({ promoCode: 'BACKAGAIN' });
 	});
 
-	it('a pay-at-the-restaurant order keeps its promo: the cashier takes the reduced total, no second discount, and a void keeps it', async () => {
+	it('a pay-at-the-restaurant order keeps its promo: the cashier takes the reduced total, no second promo, and a void keeps it', async () => {
 		await setVenue({ onlinePayment: 'online_or_venue' });
 		try {
 			await mkPromo('ATVENUE', { discountType: 'fixed_amount', discountBps: null, discountAmountCentavos: 5_000 });
 			const placed = await place({ payMode: 'venue', promoCode: 'ATVENUE' });
 			expect(placed.totalCentavos).toBe(20_000);
+			await mkPromo('ATVENUE2');
 			await expect(
-				o.payDiningOrder({ hotelId: hotelA.id, orderId: placed.id, method: 'card', referenceNo: 'R1', documents: 'none', discount: { kind: 'staff' } })
-			).rejects.toThrow(/already has a promo/);
+				o.payDiningOrder({ hotelId: hotelA.id, orderId: placed.id, method: 'card', referenceNo: 'R1', documents: 'none', discount: { kind: 'promo', promoCode: 'ATVENUE2' } })
+			).rejects.toThrow(/already has promo ATVENUE/);
 			const paid = await o.payDiningOrder({ hotelId: hotelA.id, orderId: placed.id, method: 'card', referenceNo: 'R1', documents: 'none' });
 			expect(paid.totalCentavos).toBe(20_000);
 			await o.voidDiningOrderPayment({ hotelId: hotelA.id, orderId: placed.id, reason: 'test', actor: null });
 			const [row] = await db.select().from(s.diningOrders).where(eq(s.diningOrders.id, placed.id));
-			expect(row).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 20_000, discountKind: 'promo', discountPromoCode: 'ATVENUE' });
+			expect(row).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 20_000, discountKind: null, discountPromoCode: 'ATVENUE', promoDiscountCentavos: 5_000, promoPlaced: true });
 		} finally {
 			await setVenue({ onlinePayment: 'online_only' });
 		}

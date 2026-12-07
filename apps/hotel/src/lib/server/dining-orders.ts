@@ -39,8 +39,8 @@ import {
 import type { BillTo, IssuedDocument, PayDocuments } from '../print-batch';
 import { venueBelongsToHotel } from './dining-menu';
 import { diningDiscountRates } from './dining';
-import { computeDiningDiscount, promoShares, type DiningClaimant, type DiningDiscountKind, type DiningDiscountResult } from '../dining-discount';
-import { fullPriceFields, isPlacementPromo, redeemDiningPromo, resolveDiningPromo, voidDiningPromoUse } from './dining-promo';
+import { priceDiningOrders, type DiningClaimant, type DiningDiscountKind, type DiningPromoTerms } from '../dining-discount';
+import { fullPrice, heldPromoOf, kindTerms, pricedFields, redeemDiningPromo, resolveDiningPromo, undoTillDiscountFields, voidDiningPromoUse, type KindChoice } from './dining-promo';
 import { heldForReservation, releasedToKitchen } from './dining-hold';
 import { sendDiningOrderEmail } from './email/send-dining-order';
 import {
@@ -769,16 +769,28 @@ export async function countAwaitingAcceptance(hotelId: string, venueId?: string 
  * drawer shift for cash or the bank/e-wallet account otherwise, in the same transaction that
  * marks the order paid. Same accountability as Quick Sale: no open shift, no cash payment.
  */
-/** A discount the cashier gives at settle. `claimants` and `diners` are for `sc_pwd` only. */
+/**
+ * A discount the cashier gives at settle. `claimants` and `diners` are for `sc_pwd` only. `kind:
+ * 'promo'` is a promo alone; `promoCode` with `sc_pwd` / `staff` stacks a promo on top of it.
+ */
 export interface DiningDiscountChoice {
 	kind: DiningDiscountKind;
 	claimants?: DiningClaimant[];
 	diners?: number;
-	/** `promo` only: the code picked. */
+	/** The promo code picked (alone, or on top of Senior / PWD or staff). */
 	promoCode?: string;
-	/** `promo` only: this order's share when several orders are settled together (`promoShares`). */
+	/** This order's share of a fixed promo when several orders are settled together (`priceDiningOrders`). */
 	promoCentavos?: number;
 }
+
+/** The Senior / PWD or staff part of a choice, checked against the hotel's rates; null for a promo alone. */
+export function resolveKindChoice(hotelConfig: unknown, d: DiningDiscountChoice | null | undefined): KindChoice | null {
+	if (!d || d.kind === 'promo') return null;
+	return { kind: d.kind, ...resolveDiningDiscount(hotelConfig, d) };
+}
+
+/** The promo code in a choice, if any. */
+export const promoCodeOf = (d: DiningDiscountChoice | null | undefined) => (d && (d.kind === 'promo' || d.promoCode) ? d.promoCode?.trim() || null : null);
 
 /** Checks a discount choice against the hotel's rates and returns the % to use. Throws on a bad choice. */
 export function resolveDiningDiscount(hotelConfig: unknown, d: DiningDiscountChoice): { bps: number; claimants: DiningClaimant[]; diners: number } {
@@ -830,23 +842,28 @@ export async function payDiningOrder(args: {
 	if (order.status === 'cancelled') throw new OrderError('A cancelled order cannot be paid.');
 	if (order.paymentStatus === 'room_charged') throw new OrderError('This order is charged to a room bill. Take it off the bill first to pay it another way.');
 	if (order.paymentStatus !== 'unpaid') throw new OrderError('This order is already paid.');
-	// One discount per order: an online order placed with a promo already carries it.
-	if (args.discount && order.discountKind) throw new OrderError(`This order already has a ${order.discountKind === 'promo' ? `promo (${order.discountPromoCode})` : 'discount'}. Only one discount per order.`);
+	const promoCode = promoCodeOf(args.discount);
+	if (args.discount?.kind === 'promo' && !promoCode) throw new OrderError('Choose a promo code.');
+	// One promo per order: an online order placed with a promo already carries it.
+	if (promoCode && order.discountPromoCode) throw new OrderError(`This order already has promo ${order.discountPromoCode}. One promo per order.`);
 
 	const [hotel] = await db.select({ timezone: hotels.timezone, config: hotels.config }).from(hotels).where(eq(hotels.id, args.hotelId)).limit(1);
 	if (!hotel) throw new OrderError('Hotel not found.');
 	const businessDate = businessDateFor(hotel.timezone);
 
-	const promo =
-		args.discount?.kind === 'promo' ? await resolveDiningPromo(args.hotelId, args.discount.promoCode, (m) => new OrderError(m)) : null;
-	const discount = args.discount ? { kind: args.discount.kind, ...resolveDiningDiscount(hotel.config, args.discount) } : null;
-	const discounted = (o: { totalCentavos: number; vatCentavos: number }): DiningDiscountResult | null =>
-		discount
-			? computeDiningDiscount(o, discount.kind, discount.bps, discount.claimants.length, discount.diners,
-				promo ? (args.discount?.promoCentavos ?? promoShares(promo, [o.totalCentavos])[0]!) : 0)
-			: null;
-	const due = discounted(order)?.netCentavos ?? order.totalCentavos;
-	if (promo && due <= 0) throw new OrderError('That promo would cover the whole bill. Use a smaller promo, or none.');
+	const promo = promoCode ? await resolveDiningPromo(args.hotelId, promoCode, (m) => new OrderError(m)) : null;
+	const kind = resolveKindChoice(hotel.config, args.discount);
+	// Settled with the rest of a table, a fixed promo's share for this order comes worked out.
+	const promoTerms: DiningPromoTerms | null = promo
+		? args.discount?.promoCentavos != null
+			? { discountType: 'fixed_amount', discountBps: null, discountAmountCentavos: args.discount.promoCentavos }
+			: promo
+		: null;
+	// Re-priced from the full price: Senior / PWD or staff first, then the promo (new, or the one it holds).
+	const price = (o: typeof order) =>
+		kind || promo ? priceDiningOrders([{ ...fullPrice(o), held: heldPromoOf(o) }], kindTerms(kind), promoTerms)[0]! : null;
+	const due = price(order)?.netCentavos ?? order.totalCentavos;
+	if (due <= 0) throw new OrderError('That promo would cover the whole bill. Use a smaller promo, or none.');
 
 	let tendered: number | null = null;
 	let change = 0;
@@ -877,12 +894,12 @@ export async function payDiningOrder(args: {
 		if (locked.status === 'cancelled') throw new OrderError('A cancelled order cannot be paid.');
 		// An unpaid order is always at full price; a discount still on it means a path forgot to restore it.
 		// (An online order placed with a promo is the exception: the promo is part of its price.)
-		if (locked.discountKind && !isPlacementPromo(locked)) throw new OrderError('This order still carries an earlier discount. Void its payment properly first.');
-		if (args.discount && locked.discountKind) throw new OrderError('This order already has a discount. Only one discount per order.');
-		const d = discounted(locked);
+		if (locked.discountKind || (locked.discountPromoCode && !locked.promoPlaced)) throw new OrderError('This order still carries an earlier discount. Void its payment properly first.');
+		if (promo && locked.discountPromoCode) throw new OrderError(`This order already has promo ${locked.discountPromoCode}. One promo per order.`);
+		const d = price(locked);
 		const amountCentavos = d?.netCentavos ?? locked.totalCentavos;
 		if (tendered != null && tendered < amountCentavos) throw new FinanceError('Cash tendered must cover the total.');
-		if (promo && d) await redeemDiningPromo(tx, args.hotelId, promo, locked, d.discountCentavos, (m) => new OrderError(m));
+		if (promo && d) await redeemDiningPromo(tx, args.hotelId, promo, locked, d.promoCentavos, (m) => new OrderError(m));
 
 		const movementId = await recordCashMovement(
 			{
@@ -918,20 +935,7 @@ export async function payDiningOrder(args: {
 				paidAt: new Date(),
 				paidByUserId: args.actor?.id ?? null,
 				updatedAt: new Date(),
-				...(d && discount
-					? {
-							totalCentavos: d.netCentavos,
-							vatCentavos: d.netVatCentavos,
-							discountVatBeforeCentavos: locked.vatCentavos,
-							discountKind: discount.kind,
-							discountPromoCode: promo?.code ?? null,
-							discountBps: promo ? promo.discountBps : discount.bps,
-							discountCentavos: d.discountCentavos,
-							discountVatRemovedCentavos: d.vatRemovedCentavos,
-							discountClaimants: discount.kind === 'sc_pwd' ? discount.claimants : null,
-							discountDiners: discount.kind === 'sc_pwd' ? discount.diners : null
-						}
-					: {})
+				...(d ? pricedFields(locked, d, kind, promo) : {})
 			})
 			.where(eq(diningOrders.id, locked.id));
 
@@ -947,16 +951,17 @@ export async function payDiningOrder(args: {
 				code: locked.code,
 				orderId: locked.id,
 				totalCentavos: amountCentavos,
-				...(d && discount
+				...(d
 					? {
-							grossCentavos: locked.totalCentavos,
-							discountKind: discount.kind,
-							promoCode: promo?.code ?? null,
-							discountBps: promo ? promo.discountBps : discount.bps,
-							discountCentavos: d.discountCentavos,
-							discountVatRemovedCentavos: d.vatRemovedCentavos,
-							discountClaimants: discount.claimants,
-							discountDiners: discount.diners
+							grossCentavos: fullPrice(locked).totalCentavos,
+							discountKind: kind?.kind ?? null,
+							discountBps: kind?.bps ?? null,
+							discountCentavos: d.kind?.discountCentavos ?? 0,
+							discountVatRemovedCentavos: d.kind?.vatRemovedCentavos ?? 0,
+							discountClaimants: kind?.claimants ?? null,
+							discountDiners: kind?.diners ?? null,
+							promoCode: promo?.code ?? locked.discountPromoCode ?? null,
+							promoDiscountCentavos: d.promoCentavos
 						}
 					: {}),
 				method: args.method,
@@ -1058,12 +1063,12 @@ export async function voidDiningOrderPayment(args: {
 			businessDate: null,
 			// A discount given with the payment goes with it: back to the full price. A promo the guest
 			// placed the online order with is part of its price, so it stays.
-			...(isPlacementPromo(order) ? {} : fullPriceFields(order)),
+			...undoTillDiscountFields(order),
 			updatedAt: new Date()
 		})
 		.where(eq(diningOrders.id, order.id));
 	// A promo use goes back with it, so the code's limit counts it again.
-	if (!isPlacementPromo(order)) await voidDiningPromoUse(db, order.id, args.actor?.id ?? null, `Payment voided: ${reason}`);
+	if (!order.promoPlaced) await voidDiningPromoUse(db, order.id, args.actor?.id ?? null, `Payment voided: ${reason}`);
 	await writeAudit({
 		hotelId: args.hotelId,
 		actor: args.actor ?? null,
@@ -1105,11 +1110,15 @@ export interface OrderView {
 	source: string;
 	totalCentavos: number;
 	vatCentavos: number;
-	/** A discount already on the order ('sc_pwd', 'staff' or 'promo'); null when none. */
+	/** A discount already on the order ('sc_pwd' or 'staff'; a promo is `discountPromoCode`); null when none. */
 	discountKind: string | null;
-	/** 'promo' only: the code, and what it took off (already out of `totalCentavos`). */
+	/** A promo on the order (an online order placed with one), and what it took off (already out of `totalCentavos`). */
 	discountPromoCode: string | null;
-	discountCentavos: number;
+	promoDiscountCentavos: number;
+	promoBps: number | null;
+	/** The order before any discount, for Take payment's preview (it re-prices from the full price). */
+	fullTotalCentavos: number;
+	fullVatCentavos: number;
 	paymentMethod: string | null;
 	/** Room number when the order is charged to an in-house guest's room bill. */
 	roomLabel: string | null;
@@ -1202,7 +1211,10 @@ async function hydrate(rows: { o: DiningOrder; venueTitle: string; bookingOrderI
 		vatCentavos: o.vatCentavos,
 		discountKind: o.discountKind,
 		discountPromoCode: o.discountPromoCode,
-		discountCentavos: o.discountCentavos,
+		promoDiscountCentavos: o.promoDiscountCentavos,
+		promoBps: o.promoBps,
+		fullTotalCentavos: fullPrice(o).totalCentavos,
+		fullVatCentavos: fullPrice(o).vatCentavos,
 		paymentMethod: o.paymentMethod,
 		roomLabel: o.roomLabel,
 		pickupAt: o.pickupAt,
@@ -1438,9 +1450,14 @@ export async function diningSalesReport(
 		.where(and(where, sql`${diningOrders.discountKind} is not null`))
 		.groupBy(diningOrders.discountKind);
 	for (const d of discounts) {
-		const label = d.kind === 'staff' ? 'Less: Staff discount' : d.kind === 'promo' ? 'Less: Promo codes' : 'Less: Senior / PWD discount and VAT';
+		const label = d.kind === 'staff' ? 'Less: Staff discount' : 'Less: Senior / PWD discount and VAT';
 		byStation.set(label, { quantity: n(d.orders), grossCentavos: -n(d.less) });
 	}
+	const [promos] = await db
+		.select({ orders: sql<number>`count(*)`, less: sql<number>`coalesce(sum(${diningOrders.promoDiscountCentavos}), 0)` })
+		.from(diningOrders)
+		.where(and(where, sql`${diningOrders.promoDiscountCentavos} > 0`));
+	if (n(promos?.less) > 0) byStation.set('Less: Promo codes', { quantity: n(promos?.orders), grossCentavos: -n(promos?.less) });
 	for (const r of itemRows) {
 		const i = byItem.get(r.name) ?? { quantity: 0, grossCentavos: 0 };
 		i.quantity += n(r.quantity);

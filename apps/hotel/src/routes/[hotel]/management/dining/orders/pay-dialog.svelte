@@ -13,6 +13,7 @@
 	import DocumentChoice from './document-choice.svelte';
 	import DoneDocuments from './done-documents.svelte';
 	import DiscountFields, { type DiscountPreview } from './discount-fields.svelte'
+	import { pricedInput } from './priced-input';
 	import type { DocumentChoice as DocChoice, IssuedDocument } from '$lib/print-batch';
 	import type { PageData } from './$types';
 
@@ -28,10 +29,12 @@
 		/** An order on the board, or a reservation's pre-order (the fields this dialog reads). */
 		order:
 			| (Pick<PageData['orders'][number], 'id' | 'code' | 'tableLabel' | 'guestName' | 'totalCentavos' | 'vatCentavos'> & {
-					/** Set when the order already carries a discount (a promo the guest typed online). */
-					discountKind?: string | null;
+					/** A promo the order already holds (the guest typed it online), and the price before it. */
 					discountPromoCode?: string | null;
-					discountCentavos?: number;
+					promoBps?: number | null;
+					promoDiscountCentavos?: number;
+					fullTotalCentavos?: number;
+					fullVatCentavos?: number;
 				})
 			| null;
 		shiftOpen: boolean;
@@ -152,7 +155,7 @@
 					<p class="text-xs text-ink-muted">Amount due</p>
 					<p class="text-3xl font-semibold tabular-nums text-ink">{peso(total)}</p>
 					{#if discount}
-						<p class="mt-1 text-xs text-ink-muted tabular-nums">{peso(order.totalCentavos)} less {peso(discount.less)} {discount.label}</p>
+						<p class="mt-1 text-xs text-ink-muted tabular-nums">{peso(discount.gross)} less {peso(discount.less)} {discount.label}</p>
 					{/if}
 				</div>
 
@@ -192,20 +195,7 @@
 						<input type="hidden" name="bookingId" value={bookingId} />
 					</div>
 
-					{#if order.discountKind}
-						<!-- One discount per order: it already has one, so nothing more is offered. -->
-						<input type="hidden" name="discountKind" value="none" />
-						<p class="rounded-lg border border-border px-3 py-2 text-xs text-ink-muted">
-							{#if order.discountKind === 'promo'}
-								Promo <span class="font-medium text-ink">{order.discountPromoCode}</span> already applied when the guest ordered
-								online (−{peso(order.discountCentavos ?? 0)}). Only one discount per bill.
-							{:else}
-								This order already has a discount. Only one discount per bill.
-							{/if}
-						</p>
-					{:else}
-						<DiscountFields orders={[order]} off={method === 'room'} bind:discount bind:ready={discountReady} />
-					{/if}
+					<DiscountFields orders={[pricedInput(order)]} off={method === 'room'} bind:discount bind:ready={discountReady} />
 
 					{#if method === 'room'}
 						<div>

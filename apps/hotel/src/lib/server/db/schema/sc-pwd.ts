@@ -49,8 +49,8 @@ export const scPwdDiscounts = pgTable(
 		/** The charges the discount covers and each one's qualifying share (see `computeScPwdShare`).
 		 *  Null on older claims, which covered the whole base charge. */
 		lines: jsonb('lines').$type<ScPwdShareLine[]>(),
-		/** A promo and SC/PWD don't stack: when SC/PWD was the lower price, the promo's amount
-		 *  is added back on this folio line, voided along with `folioChargeId` on reversal. */
+		/** Older claims only (before promos stacked, 2026-12): the promo's amount added back on this
+		 *  folio line, voided along with `folioChargeId` on reversal. Null now. */
 		promoDroppedChargeId: uuid('promo_dropped_charge_id'),
 		appliedByUserId: uuid('applied_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 		appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),

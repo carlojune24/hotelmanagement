@@ -20,7 +20,7 @@ import {
 } from './db/schema/index';
 import { writeAudit } from './audit';
 import { describePromoTerms } from './promo-codes';
-import { fullPriceFields, isPlacementPromo, voidDiningPromoUse } from './dining-promo';
+import { undoTillDiscountFields, voidDiningPromoUse } from './dining-promo';
 import type { SessionUser } from './auth/session';
 
 /** The transaction object `db.transaction(async (tx) => ...)` hands its callback — derived
@@ -739,11 +739,11 @@ export async function voidFolioCharge(
 						bookingId: null,
 						roomLabel: null,
 						folioChargeId: null,
-						...(order.discountKind && !isPlacementPromo(order) ? fullPriceFields(order) : {}),
+						...undoTillDiscountFields(order),
 						updatedAt: new Date()
 					})
 					.where(eq(diningOrders.id, order.id));
-				if (!isPlacementPromo(order)) {
+				if (!order.promoPlaced) {
 					await voidDiningPromoUse(tx, order.id, actor?.id ?? null, `Room charge voided${reason ? `: ${reason}` : ''}`);
 				}
 			}

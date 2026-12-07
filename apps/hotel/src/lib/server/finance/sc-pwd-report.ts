@@ -146,6 +146,7 @@ async function diningRows(hotelId: string, from: string, to: string): Promise<Sc
 			bps: diningOrders.discountBps,
 			discount: diningOrders.discountCentavos,
 			vat: diningOrders.discountVatRemovedCentavos,
+			promo: diningOrders.promoDiscountCentavos,
 			claimants: diningOrders.discountClaimants,
 			diners: diningOrders.discountDiners,
 			by: users.name
@@ -166,7 +167,7 @@ async function diningRows(hotelId: string, from: string, to: string): Promise<Sc
 		const guests = (r.claimants ?? []).map((c) => ({ type: c.type ?? null, name: c.name, idNumber: c.idNumber }));
 		const n = guests.length || 1;
 		// The qualifying share before the discount, worked out from the snapshot exactly as at the till.
-		const before = { totalCentavos: r.total + r.discount + r.vat, vatCentavos: r.vatBefore ?? r.vat };
+		const before = { totalCentavos: r.total + r.discount + r.vat + r.promo, vatCentavos: r.vatBefore ?? r.vat };
 		const exempt = computeDiningDiscount(before, 'sc_pwd', r.bps ?? 0, n, r.diners ?? n).vatExemptCentavos;
 		return {
 			date: r.date ?? '',

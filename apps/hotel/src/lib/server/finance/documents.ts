@@ -28,6 +28,7 @@ import { businessDateFor } from './shared';
 import type { SessionUser } from '../auth/session';
 import type { Tx } from './shared';
 import { formatTin } from '$lib/tin';
+import { promoLessLabel } from '$lib/dining-bill';
 
 /** Anything the accountable-forms code refuses for a business reason (no active
  *  series, an exhausted range, a missing folio) — route actions surface `.message`. */
@@ -1211,8 +1212,11 @@ export async function buildDiningSnapshot(
 	// A discount given at settle (lib/dining-discount.ts): the lines above are at full price, so the
 	// discount prints as "Less:" lines and the sales split is worked out on what is left. For SC/PWD
 	// only the qualifying share stops being VAT-able; the rest of the table stays VAT-able.
-	if (order.discountKind) {
-		const before = gross + order.discountCentavos + order.discountVatRemovedCentavos;
+	const promoOff = order.promoDiscountCentavos;
+	if (order.discountKind || promoOff > 0) {
+		// Senior / PWD or staff came off the full price first, then the promo off what was left.
+		const afterKind = gross + promoOff;
+		const before = afterKind + order.discountCentavos + order.discountVatRemovedCentavos;
 		const p = `${(order.discountBps ?? 0) / 100}%`;
 		if (order.discountKind === 'sc_pwd') {
 			const who = (order.discountClaimants ?? []).map((c) => `${c.name} (${c.type === 'pwd' ? 'PWD' : c.type === 'senior_citizen' ? 'Senior' : 'ID'} ${c.idNumber})`).join(', ');
@@ -1223,16 +1227,20 @@ export async function buildDiningSnapshot(
 				{ description: `Less: Senior / PWD discount ${p}: ${who}`, quantity: 1, unitPriceCentavos: -order.discountCentavos, amountCentavos: -order.discountCentavos, vatable: false }
 			);
 			vatableGross = Math.round((vatableGross * (m - n)) / m);
-		} else {
-			// Staff or promo: a plain amount off the whole order; the VAT inside it shrinks with it.
-			const label = order.discountKind === 'promo' ? `Less: Promo ${order.discountPromoCode ?? ''}${order.discountBps ? ` ${p}` : ''}` : `Less: Staff discount ${p}`;
-			lines.push({ description: label, quantity: 1, unitPriceCentavos: -order.discountCentavos, amountCentavos: -order.discountCentavos, vatable: true });
-			vatableGross = before > 0 ? Math.round((vatableGross * gross) / before) : 0;
+		} else if (order.discountKind === 'staff') {
+			// A plain amount off the whole order; the VAT inside it shrinks with it.
+			lines.push({ description: `Less: Staff discount ${p}`, quantity: 1, unitPriceCentavos: -order.discountCentavos, amountCentavos: -order.discountCentavos, vatable: true });
+			vatableGross = before > 0 ? Math.round((vatableGross * afterKind) / before) : 0;
+		}
+		if (promoOff > 0) {
+			// Like staff: off what was left, the VAT inside it shrinking with it.
+			lines.push({ description: promoLessLabel(order.discountPromoCode, order.promoBps), quantity: 1, unitPriceCentavos: -promoOff, amountCentavos: -promoOff, vatable: true });
+			vatableGross = afterKind > 0 ? Math.round((vatableGross * gross) / afterKind) : 0;
 		}
 		vat = order.vatCentavos;
 	}
 	const vatableSales = vatableGross - vat;
-	const exemptSales = order.discountKind ? gross - vat - vatableSales : exemptGross;
+	const exemptSales = order.discountKind || promoOff > 0 ? gross - vat - vatableSales : exemptGross;
 	const paid = order.paymentStatus === 'paid';
 	const isInvoice = type === 'invoice';
 

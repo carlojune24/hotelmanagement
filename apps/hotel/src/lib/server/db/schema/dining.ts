@@ -530,11 +530,19 @@ export const diningOrders = pgTable(
 		roomLabel: text('room_label'),
 		// --- discount taken at settle (see `lib/dining-discount.ts`) ---
 		// `totalCentavos` / `vatCentavos` above are already net of it (they stay "what the guest pays");
-		// the pre-discount total is `total + discount + discountVatRemoved`.
-		/** 'sc_pwd', 'staff' or 'promo'. Null when no discount. */
+		// the pre-discount total is `total + discount + discountVatRemoved + promoDiscount`. Senior / PWD or
+		// staff is taken first, on the full price; a promo comes off what is left (they stack).
+		/** 'sc_pwd' or 'staff'. Null when none (a promo alone is only `discountPromoCode`). */
 		discountKind: text('discount_kind'),
-		/** 'promo' only: the code as redeemed (snapshot; `promo_redemptions` holds the audit row). */
+		/** The promo code redeemed (snapshot; `promo_redemptions` holds the audit row). Null when none. */
 		discountPromoCode: text('discount_promo_code'),
+		/** What the promo took off, after Senior / PWD or staff. */
+		promoDiscountCentavos: bigint('promo_discount_centavos', { mode: 'number' }).notNull().default(0),
+		/** The promo's % (basis points); null for a fixed amount, whose share is `promoDiscountCentavos`. */
+		promoBps: integer('promo_bps'),
+		/** The guest typed the promo when placing the online order: it is part of the order's price, so
+		 *  voiding a later payment keeps it. False for a promo given at the till. */
+		promoPlaced: boolean('promo_placed').notNull().default(false),
 		/** Snapshot of the % used (basis points), so a later settings change never rewrites history. */
 		discountBps: integer('discount_bps'),
 		discountCentavos: bigint('discount_centavos', { mode: 'number' }).notNull().default(0),

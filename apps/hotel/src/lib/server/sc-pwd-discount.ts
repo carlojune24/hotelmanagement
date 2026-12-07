@@ -146,7 +146,7 @@ type Exec = Pick<typeof db, 'select'>;
 /** What the SC/PWD discount can cover on a room booking: its room nights (per head), its extra
  *  bed, and any other live positive charge on its folio (the claimant's own, in full). Amounts
  *  come from the booking/folio here, never from the form. `promoCentavos` is the booking's promo
- *  discount, which SC/PWD replaces rather than stacks on. */
+ *  discount, already out of these amounts (SC/PWD stacks on it). */
 export async function loadScPwdOptions(
 	hotelId: string,
 	bookingId: string,
@@ -208,9 +208,8 @@ export async function loadScPwdOptions(
 /**
  * Flags a room booking as a qualifying Senior Citizen / PWD sale: the qualifying guests' share of
  * the chosen charges becomes VAT-exempt and gets the % off (see `lib/sc-pwd-discount.ts`'s
- * `computeScPwdShare`), posted as one negative folio line. A promo and SC/PWD don't stack — the
- * guest gets the lower price: if the promo is lower this refuses; if SC/PWD is lower the promo's
- * amount is added back on its own line. Negative lines go in by direct insert, like
+ * `computeScPwdShare`), posted as one negative folio line. It stacks with a promo on the booking:
+ * the booking's price is already net of the promo, so SC/PWD is worked out on what is left. Negative lines go in by direct insert, like
  * `cancellation.ts`'s write-offs (`addAdHocCharge` rejects them). Check-in callers treat failures
  * as best-effort.
  */
@@ -247,8 +246,6 @@ export async function auditScPwdApply(
 	});
 }
 
-const peso = (c: number) =>
-	`₱${(c / 100).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** The same discount inside the caller's transaction — a walk-in applies it to the booking it just
  *  created, so the guest pays the discounted amount instead of being refunded afterwards. The caller
@@ -301,35 +298,16 @@ export async function applyScPwdDiscountTx(
 	}
 
 	const calc = computeScPwdShare({ lines: picked, claimants: claimants.length, guests: guestCount, discountBps });
-	const promo = loaded.promoCentavos;
-	if (promo > 0 && calc.totalReductionCentavos <= promo) {
-		throw new ScPwdDiscountError(
-			`The promo already gives a lower price (${peso(promo)} off vs ${peso(calc.totalReductionCentavos)} for Senior/PWD). They can't be combined, so the promo stays.`
-		);
-	}
 
 	const pctLabel = (discountBps / 100).toFixed(discountBps % 100 === 0 ? 0 : 2);
 	const who = claimants.map((c) => `${CLAIMANT_TYPE_LABEL[c.type]} ${c.name}, ID ${c.idNumber}`).join('; ');
 	const folioId = await ensureFolio(tx, input.hotelId, { kind: 'room', bookingId: input.bookingId });
 	const actorId = input.actor?.id ?? null;
 
-	let promoDroppedChargeId: string | null = null;
-	if (promo > 0) {
-		const [c] = await tx
-			.insert(folioCharges)
-			.values({
-				folioId,
-				description: "Promo removed: Senior/PWD discount is the lower price (they can't be combined)",
-				quantity: 1,
-				unitPriceCentavos: promo,
-				taxCentavos: 0,
-				totalCentavos: promo,
-				source: 'sc_pwd',
-				addedByUserId: actorId
-			})
-			.returning({ id: folioCharges.id });
-		promoDroppedChargeId = c!.id;
-	}
+	// A promo on the booking stays: it stacks. The booking's price is already net of it, so the
+	// discount above is worked out on what is left. (Older claims gave the promo back on its own
+	// line, `promoDroppedChargeId`; reversing one still voids it.)
+	const promoDroppedChargeId: string | null = null;
 
 	let folioChargeId: string | null = null;
 	if (calc.totalReductionCentavos > 0) {
@@ -370,10 +348,9 @@ export async function applyScPwdDiscountTx(
 		})
 		.returning({ id: scPwdDiscounts.id });
 
-	// Net effect on the folio: promo added back, SC/PWD taken off.
 	return {
 		scPwdDiscountId: row!.id,
-		totalReductionCentavos: calc.totalReductionCentavos - promo,
+		totalReductionCentavos: calc.totalReductionCentavos,
 		discountBps
 	};
 }

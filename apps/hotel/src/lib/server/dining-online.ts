@@ -19,9 +19,9 @@ import { FinanceError, businessDateFor } from './finance/shared';
 import { recordCashMovement } from './finance/cash';
 import { diningDrawerId, resolvePaymentAccount } from './finance/payments';
 import { cancelDocument, getBirSettings, issueDiningDocument, listDiningOrderDocuments } from './finance/documents';
-import { computeDiningDiscount, promoShares, type DiningClaimant } from '../dining-discount';
+import { priceDiningOrders, type DiningClaimant } from '../dining-discount';
 import { splitProportional } from '../room-split';
-import { redeemDiningPromo, resolveDiningPromo } from './dining-promo';
+import { fullPrice, heldPromoOf, kindTerms, pricedFields, redeemDiningPromo, resolveDiningPromo } from './dining-promo';
 import { PromoLimitError, assertDiningPromoWithinLimits } from './promo-codes';
 import { getPaymongoClient, isOnlinePaymentEnabled } from './paymongo/client';
 import { createDiningOrder, OrderError, resolveDiningDiscount, type OrderLineInput } from './dining-orders';
@@ -281,21 +281,13 @@ export async function placeOnlineOrder(
 		try {
 			await db.transaction(async (tx) => {
 				const [o] = await tx.select().from(diningOrders).where(eq(diningOrders.id, created.id)).for('update');
-				const d = computeDiningDiscount(o!, 'promo', 0, 1, 1, promoShares(promo, [o!.totalCentavos])[0]!);
+				const d = priceDiningOrders([o!], null, promo)[0]!;
 				if (d.netCentavos <= 0) throw new OrderError("That promo code can't be used on this order.");
-				await redeemDiningPromo(tx, input.hotelId, promo, o!, d.discountCentavos, (m) => new OrderError(m));
+				await redeemDiningPromo(tx, input.hotelId, promo, o!, d.promoCentavos, (m) => new OrderError(m));
 				await tx
 					.update(diningOrders)
-					.set({
-						totalCentavos: d.netCentavos,
-						vatCentavos: d.netVatCentavos,
-						discountVatBeforeCentavos: o!.vatCentavos,
-						discountKind: 'promo',
-						discountPromoCode: promo.code,
-						discountBps: promo.discountBps,
-						discountCentavos: d.discountCentavos,
-						updatedAt: new Date()
-					})
+					// Placed with the order: part of its price from the start, kept if a later payment is voided.
+					.set({ ...pricedFields(o!, d, null, promo), promoPlaced: true, updatedAt: new Date() })
 					.where(eq(diningOrders.id, o!.id));
 				created.totalCentavos = d.netCentavos;
 			});
@@ -390,7 +382,7 @@ export async function startDiningCheckout(args: {
 	}
 	// A promo the order was placed with: each line carries its share of it, so the session still adds
 	// up to the reduced total (PayMongo has no negative line).
-	if (order.discountKind === 'promo' && order.discountCentavos > 0) {
+	if (order.promoDiscountCentavos > 0) {
 		const reduced = splitProportional(order.totalCentavos, lineItems.map((l) => l.amount));
 		lineItems.forEach((l, i) => {
 			l.amount = reduced[i]!;
@@ -862,7 +854,7 @@ export async function getOrderForGuest(hotelId: string, timezone: string, code: 
 		vatCentavos: order.vatCentavos,
 		fulfilment: order.fulfilment === 'delivery' ? 'delivery' : 'pickup',
 		deliveryFeeCentavos: order.deliveryFeeCentavos,
-		promo: order.discountKind === 'promo' ? { code: order.discountPromoCode ?? '', discountCentavos: order.discountCentavos } : null,
+		promo: order.discountPromoCode ? { code: order.discountPromoCode, discountCentavos: order.promoDiscountCentavos } : null,
 		deliveryAddress: order.deliveryAddress,
 		riderName: order.riderName,
 		riderPhone: order.riderPhone,
@@ -1214,7 +1206,7 @@ export async function applyDiscountAfterPayment(args: {
 	const check = (o: typeof order) => {
 		if (o.status === 'cancelled') throw new OrderError('A cancelled order cannot be discounted.');
 		if (o.paymentStatus !== 'paid') throw new OrderError('Only a paid order can be discounted this way. Give the discount when taking payment.');
-		if (o.discountKind) throw new OrderError('This order already has a discount.');
+		if (o.discountKind) throw new OrderError('This order already has a Senior / PWD or staff discount.');
 	};
 	check(order);
 	const [refunded] = await db.select({ id: diningPayments.id }).from(diningPayments).where(and(eq(diningPayments.orderId, order.id), eq(diningPayments.kind, 'refund'))).limit(1);
@@ -1227,25 +1219,16 @@ export async function applyDiscountAfterPayment(args: {
 	const done = await db.transaction(async (tx) => {
 		const [locked] = await tx.select().from(diningOrders).where(eq(diningOrders.id, order.id)).for('update');
 		check(locked!);
-		const d = computeDiningDiscount(locked!, 'sc_pwd', rule.bps, rule.claimants.length, rule.diners);
+		// Re-priced from the full price: Senior / PWD first, then any promo the order holds, off what is left.
+		const kind = { kind: 'sc_pwd' as const, ...rule };
+		const priced = priceDiningOrders([{ ...fullPrice(locked!), held: heldPromoOf(locked!) }], kindTerms(kind), null)[0]!;
+		const d = { ...priced.kind!, netCentavos: priced.netCentavos };
 		const refundCentavos = locked!.totalCentavos - d.netCentavos;
 		if (refundCentavos <= 0) throw new OrderError('There is nothing to take off this order.');
 
 		await tx
 			.update(diningOrders)
-			.set({
-				totalCentavos: d.netCentavos,
-				vatCentavos: d.netVatCentavos,
-				discountKind: 'sc_pwd',
-				discountBps: rule.bps,
-				discountCentavos: d.discountCentavos,
-				discountVatRemovedCentavos: d.vatRemovedCentavos,
-				discountVatBeforeCentavos: locked!.vatCentavos,
-				discountClaimants: rule.claimants,
-				discountDiners: rule.diners,
-				discountBusinessDate: businessDate,
-				updatedAt: new Date()
-			})
+			.set({ ...pricedFields(locked!, priced, kind, null), discountBusinessDate: businessDate, updatedAt: new Date() })
 			.where(eq(diningOrders.id, order.id));
 
 		const [row] = await tx

@@ -6,7 +6,7 @@ import { computeScPwdDiscount, computeScPwdShare, roomChargeOptions } from '../s
 /**
  * Per-head Senior Citizen / PWD discount at the front desk (commit dffb5e5): room nights are discounted by
  * claimants ÷ guests (VAT removed, then % off); the claimant's own charges count in full; a promo and SC/PWD
- * never stack (the lower price wins); a claim can be reversed and re-applied; invoices print a summary.
+ * stack (SC/PWD on the price after the promo); a claim can be reversed and re-applied; invoices print a summary.
  *
  *   E2E_HOTEL_SLUG=mmhotel pnpm exec playwright test e2e/sc-pwd-per-head.spec.ts
  *
@@ -14,7 +14,7 @@ import { computeScPwdDiscount, computeScPwdShare, roomChargeOptions } from '../s
  * written rule (RA 9994), never read back from the code under test.
  *
  * Side effects on the dev database (all test data): walk-in bookings for far-future dates paid by GCash
- * (each issues an Official Receipt), two invoices issued on print, two promo codes (deactivated at the end),
+ * (each issues an Official Receipt), two invoices issued on print, a promo code (deactivated at the end),
  * and PayMongo paused while the promo bookings are made (un-paused at the end). Guest names start "Sc Pwd".
  */
 
@@ -450,74 +450,44 @@ test.describe.serial('SC/PWD per head', () => {
 	});
 
 	// -------------------------------------------------------------------------------------------------
-	test('a promo and SC/PWD never stack: the lower price wins, both ways', async ({ page, browser }) => {
+	test('a promo and SC/PWD stack: the promo stays, and SC/PWD is worked out on the price after it', async ({ page, browser }) => {
 		const staff = await browser.newPage();
 		await setPaused(staff, true); // so an online booking confirms without PayMongo
-		const mk = async (code: string, pct: string) => {
-			const r = await act(staff, 'promos?/createPromoCode', { code, discountType: 'percentage', discountPct: pct, description: 'E2E sc/pwd' });
-			expect(r.ok, r.text).toBe(true);
-			promoCodes.push(code);
-		};
-		const small = `SCPWDSMALL${RUN}`;
-		const big = `SCPWDBIG${RUN}`;
-		await mk(small, '1'); // 1% off: far less than the SC/PWD saving
-		await mk(big, '60'); // 60% off: more than the SC/PWD saving
+		const code = `SCPWDSTACK${RUN}`;
+		const r = await act(staff, 'promos?/createPromoCode', { code, discountType: 'percentage', discountPct: '10', description: 'E2E sc/pwd' });
+		expect(r.ok, r.text).toBe(true);
+		promoCodes.push(code);
 		await staff.close();
 
-		const book = async (code: string, off: number) => {
-			await page.goto(`/${SLUG}?checkIn=${day(off)}&checkOut=${day(off + 1)}&adults=2&children=0`, { waitUntil: 'networkidle' });
-			await page.getByRole('button', { name: /^Reserve$/ }).first().click();
-			await page.getByLabel('Promo code').first().fill(code);
-			const g = uniqueGuest();
-			await page.locator('#fullName').fill(g.name);
-			await page.locator('#email').fill(g.email);
-			await page.locator('#phone').fill(g.phone);
-			await page.getByRole('button', { name: /Continue to review/i }).click();
-			await expect(page).toHaveURL(/\/review\//);
-			await page.getByRole('button', { name: /Confirm booking — pay .* at the hotel/ }).click();
-			await expect(page).toHaveURL(/\/confirmation\//);
-			const orderId = new URL(page.url()).pathname.split('/').pop()!;
-			const [b] = await sql`select id, discount_centavos d, status from bookings where order_id = ${orderId}`;
-			expect(b!.status).toBe('confirmed');
-			expect(Number(b!.d)).toBeGreaterThan(0); // the promo really applied
-			return { id: b!.id as string, promo: Number(b!.d) };
-		};
-		const lowPromo = await book(small, 152);
-		const highPromo = await book(big, 154);
-
-		// Small promo: SC/PWD is the lower price, so it replaces the promo (the promo is added back on its own line).
-		const mSmall = await money(lowPromo.id);
-		const eSmall = expectedDiscount(mSmall, 1, 2, rate);
-		expect(eSmall.reduction).toBeGreaterThan(lowPromo.promo);
+		await page.goto(`/${SLUG}?checkIn=${day(152)}&checkOut=${day(153)}&adults=2&children=0`, { waitUntil: 'networkidle' });
+		await page.getByRole('button', { name: /^Reserve$/ }).first().click();
+		await page.getByLabel('Promo code').first().fill(code);
+		const g = uniqueGuest();
+		await page.locator('#fullName').fill(g.name);
+		await page.locator('#email').fill(g.email);
+		await page.locator('#phone').fill(g.phone);
+		await page.getByRole('button', { name: /Continue to review/i }).click();
+		await expect(page).toHaveURL(/\/review\//);
+		await page.getByRole('button', { name: /Confirm booking — pay .* at the hotel/ }).click();
+		await expect(page).toHaveURL(/\/confirmation\//);
+		const orderId = new URL(page.url()).pathname.split('/').pop()!;
+		const [b] = await sql`select id, discount_centavos d, status, total_centavos t from bookings where order_id = ${orderId}`;
+		expect(b!.status).toBe('confirmed');
+		expect(Number(b!.d)).toBeGreaterThan(0); // the promo really applied
+		const id = b!.id as string;
 		// An unpaid online booking has no folio until something is posted to it, so the starting bill is its own total.
-		const before = Number((await sql`select total_centavos t from bookings where id = ${lowPromo.id}`)[0]!.t);
-		const ok = await act(page, 'front-desk?/flagScPwd', applyForm(lowPromo.id, [senior('Lola Ana', 'OSCA-6006')], 2, ['room']));
-		expect(ok.ok, ok.text).toBe(true);
-		const c = (await claim(lowPromo.id))!;
-		expect(c.promo_dropped_charge_id).not.toBeNull();
-		const [back] = await sql`select total_centavos t, source from folio_charges where id = ${c.promo_dropped_charge_id as string}`;
-		expect(Number(back!.t)).toBe(lowPromo.promo); // the promo given back
-		expect(back!.source).toBe('sc_pwd');
-		expect(await balance(lowPromo.id)).toBe(before + lowPromo.promo - eSmall.reduction); // net: only the difference
-		// Reversing removes BOTH lines, so the promo price is back.
-		expect((await act(page, 'front-desk?/reverseScPwd', { bookingId: lowPromo.id })).ok).toBe(true);
-		expect(await balance(lowPromo.id)).toBe(before);
-		const [pv] = await sql`select voided_at from folio_charges where id = ${c.promo_dropped_charge_id as string}`;
-		expect(pv!.voided_at).not.toBeNull();
+		const before = Number(b!.t);
 
-		// Big promo: the promo is already the lower price, so SC/PWD is refused and the folio is untouched.
-		const eBig = expectedDiscount(await money(highPromo.id), 1, 2, rate);
-		expect(eBig.reduction).toBeLessThanOrEqual(highPromo.promo);
-		const bigTotal = Number((await sql`select total_centavos t from bookings where id = ${highPromo.id}`)[0]!.t);
-		const no = await act(page, 'front-desk?/flagScPwd', applyForm(highPromo.id, [senior('Lola Ana', 'OSCA-7007')], 2, ['room']));
-		expect(no.ok).toBe(false);
-		expect(no.text).toMatch(/promo already gives a lower price/);
-		expect(await claim(highPromo.id)).toBeUndefined();
-		// Nothing was posted: no discount lines, and the bill is still the promo price. (The refused request reloads
-		// the room panel, which creates the folio at the booking's total; that is not a change to the bill.)
-		const [{ n: lines }] = await sql`select count(*)::int n from folio_charges c join folios f on f.id = c.folio_id where f.booking_id = ${highPromo.id} and c.source = 'sc_pwd'`;
-		expect(lines).toBe(0);
-		expect(await balance(highPromo.id)).toBe(bigTotal);
+		// The booking's money is already net of the promo, so the expected SC/PWD comes from it.
+		const e = expectedDiscount(await money(id), 1, 2, rate);
+		const ok = await act(page, 'front-desk?/flagScPwd', applyForm(id, [senior('Lola Ana', 'OSCA-6006')], 2, ['room']));
+		expect(ok.ok, ok.text).toBe(true);
+		const c = (await claim(id))!;
+		expect(c.promo_dropped_charge_id).toBeNull(); // the promo is not given back any more
+		expect(await balance(id)).toBe(before - e.reduction); // promo price, less SC/PWD
+		// Reversing takes only the SC/PWD line off: the promo price is back.
+		expect((await act(page, 'front-desk?/reverseScPwd', { bookingId: id })).ok).toBe(true);
+		expect(await balance(id)).toBe(before);
 	});
 
 	// -------------------------------------------------------------------------------------------------

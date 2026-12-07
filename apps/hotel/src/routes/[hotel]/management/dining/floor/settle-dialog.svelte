@@ -15,6 +15,7 @@
 	import DocumentChoice from '../orders/document-choice.svelte';
 	import DoneDocuments from '../orders/done-documents.svelte';
 	import DiscountFields, { type DiscountPreview } from '../orders/discount-fields.svelte'
+	import { pricedInput } from '../orders/priced-input';
 	import type { DocumentChoice as DocChoice, IssuedDocument } from '$lib/print-batch';
 	import type { PageData } from './$types';
 
@@ -154,7 +155,7 @@
 					<p class="text-xs text-ink-muted">Amount due</p>
 					<p class="text-3xl font-semibold tabular-nums text-ink" data-amount-due>{peso(total)}</p>
 					{#if discount}
-						<p class="mt-1 text-xs text-ink-muted tabular-nums">{peso(check.unpaidCentavos)} less {peso(discount.less)} {discount.label}</p>
+						<p class="mt-1 text-xs text-ink-muted tabular-nums">{peso(discount.gross)} less {peso(discount.less)} {discount.label}</p>
 					{/if}
 				</div>
 
@@ -190,7 +191,7 @@
 						<input type="hidden" name="bookingId" value={bookingId} />
 					</div>
 
-					<DiscountFields orders={unpaid} off={method === 'room'} bind:discount bind:ready={discountReady} />
+					<DiscountFields orders={unpaid.map(pricedInput)} off={method === 'room'} bind:discount bind:ready={discountReady} />
 
 					{#if method === 'room'}
 						<div>

@@ -11,7 +11,8 @@ import { splitProportional } from './room-split';
  * - `staff`: a plain % off the whole order; the VAT inside it shrinks with it.
  * - `promo`: a promo code (Promos page) — a % or a fixed amount off, taken like `staff`. Its
  *   centavos per order come from `promoShares` and are passed in as `amountCentavos`.
- * Only one kind per order: a promo never stacks with Senior / PWD or staff.
+ * A promo stacks with Senior / PWD or staff: that one first, on the full price, then the promo off
+ * what is left (`priceDiningOrders`).
  */
 export type DiningDiscountKind = 'sc_pwd' | 'staff' | 'promo';
 
@@ -85,4 +86,56 @@ export function computeDiningDiscount(
 		vatExemptCentavos: r.baseAmountCentavos - r.discountCentavos,
 		shareCentavos: shareGross
 	};
+}
+
+/** Senior / PWD or staff, as checked against the hotel's rates (`claimants` is a count here). */
+export interface DiningKindTerms {
+	kind: 'sc_pwd' | 'staff';
+	bps: number;
+	claimants: number;
+	diners: number;
+}
+
+/** A promo already on an order (an online order placed with one): its % (null for a fixed amount),
+ *  and what it took off. */
+export interface HeldPromo {
+	bps: number | null;
+	centavos: number;
+}
+
+export interface PricedDiningOrder {
+	/** The Senior / PWD or staff part, worked out on the full price; null when none. */
+	kind: DiningDiscountResult | null;
+	/** What the promo took off what was left. */
+	promoCentavos: number;
+	netCentavos: number;
+	netVatCentavos: number;
+}
+
+/** A held promo taken again on a new amount: its % of it, or the same fixed share (never more than it). */
+export const heldPromoOn = (p: HeldPromo, amount: number) =>
+	Math.max(0, Math.min(amount, p.bps != null ? Math.round((amount * p.bps) / 10000) : p.centavos));
+
+/**
+ * Prices orders settled together, each from its full price: Senior / PWD or staff first (on the
+ * full price), then the promo off what is left. An order's own `held` promo is taken again on its new
+ * amount; the others share `promo` (a % per order, a fixed amount split by what is left).
+ */
+export function priceDiningOrders(
+	orders: { totalCentavos: number; vatCentavos: number; held?: HeldPromo | null }[],
+	kind: DiningKindTerms | null,
+	promo: DiningPromoTerms | null
+): PricedDiningOrder[] {
+	const first = orders.map((o) => (kind ? computeDiningDiscount(o, kind.kind, kind.bps, kind.claimants, kind.diners) : null));
+	const mid = orders.map((o, i) => {
+		const f = first[i];
+		return f ? { totalCentavos: f.netCentavos, vatCentavos: f.netVatCentavos } : { totalCentavos: o.totalCentavos, vatCentavos: o.vatCentavos };
+	});
+	const open = orders.map((o, i) => (o.held ? 0 : mid[i]!.totalCentavos));
+	const shares = promo ? promoShares(promo, open) : open.map(() => 0);
+	return orders.map((o, i) => {
+		const m = mid[i]!;
+		const p = computeDiningDiscount(m, 'promo', 0, 1, 1, o.held ? heldPromoOn(o.held, m.totalCentavos) : shares[i]!);
+		return { kind: first[i] ?? null, promoCentavos: p.discountCentavos, netCentavos: p.netCentavos, netVatCentavos: p.netVatCentavos };
+	});
 }
