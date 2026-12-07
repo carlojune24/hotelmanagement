@@ -3,6 +3,7 @@ import { requireCap } from '$lib/server/auth/rbac';
 import { listServiceAlerts } from '$lib/server/dining-orders';
 import { diningDiscountRates } from '$lib/server/dining';
 import { countUnreadDiningMessages } from '$lib/server/dining-messages';
+import { listDiningPromos } from '$lib/server/promo-codes';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ locals, depends }) => {
@@ -13,9 +14,10 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
 	requireCap(locals.user, locals.role, 'dining:read');
 	const can = (cap: string) =>
 		!!locals.user?.isPlatformAdmin || (!!locals.role && roleCan(locals.role.capabilities, cap));
-	const [alerts, unreadMessages] = await Promise.all([
+	const [alerts, unreadMessages, promos] = await Promise.all([
 		listServiceAlerts(locals.hotel!.id),
-		countUnreadDiningMessages(locals.hotel!.id)
+		countUnreadDiningMessages(locals.hotel!.id),
+		can('promo:apply') ? listDiningPromos(locals.hotel!.id) : Promise.resolve([])
 	]);
 	return {
 		canManageMenu: can('dining:manage') || can('hotel:admin'),
@@ -31,6 +33,8 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
 		/** Food the kitchen has finished and nobody has served yet, and QR orders to accept. */
 		alerts,
 		/** What the Settle dialog offers (Dining settings → Discounts). */
-		discountRates: diningDiscountRates(locals.hotel!.config)
+		discountRates: diningDiscountRates(locals.hotel!.config),
+		/** Promo codes this person may apply at settle (`promo:apply`; Dining or Both, active, in dates). */
+		diningPromos: promos
 	};
 };

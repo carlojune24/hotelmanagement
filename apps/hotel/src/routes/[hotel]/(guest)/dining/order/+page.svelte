@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { guestBase } from '$lib/guest-base';
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
 import { pushState, replaceState } from '$app/navigation';
 import { tick, untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -18,6 +18,7 @@ import { tick, untrack } from 'svelte';
 	import { checkAddonSelection, linePrices, menuPriceLabel, priceLine, sumLines } from '$lib/dining-orders';
 	import { addDays } from '$lib/dining-sales-range';
 	import { listSlots, localParts } from '$lib/dining-slots';
+	import { promoShares, type DiningPromoTerms } from '$lib/dining-discount';
 	import type { ActionData, PageData } from './$types';
 	const base = $derived(guestBase(page));
 
@@ -118,6 +119,56 @@ import { tick, untrack } from 'svelte';
 	const delivering = $derived(canDeliver && fulfilment === 'delivery');
 	const deliveryFee = $derived(delivering ? data.cfg.deliveryFeeCentavos : 0);
 	const total = $derived(dishesTotal + deliveryFee);
+
+	// ---- promo code -----------------------------------------------------------------
+	// "Apply" asks the server for the code's terms so the page can show the new total; the server checks
+	// the code (and its limits) again when the order is placed, and takes it off there.
+	type AppliedPromo = DiningPromoTerms & { code: string; needsEmail: boolean };
+	let promoInput = $state('');
+	let promo = $state<AppliedPromo | null>(null);
+	let promoError = $state('');
+	let promoBusy = $state(false);
+	const promoOff = $derived(promo ? (promoShares(promo, [total])[0] ?? 0) : 0);
+	// A promo that would leave nothing to pay is refused by the server, so it isn't used here either.
+	const promoUsable = $derived(!!promo && promoOff < total);
+	const payTotal = $derived(promoUsable ? total - promoOff : total);
+	const promoTerms = (p: AppliedPromo) =>
+		p.discountType === 'percentage' ? `${(p.discountBps ?? 0) / 100}% off` : `${peso(p.discountAmountCentavos ?? 0)} off`;
+
+	async function applyPromo() {
+		const code = promoInput.trim();
+		if (!code || promoBusy) return;
+		promoBusy = true;
+		promoError = '';
+		try {
+			// Posted with the page's own query, so a pre-order keeps its reservation link.
+			const q = page.url.searchParams.toString();
+			const body = new FormData();
+			body.set('code', code);
+			const res = await fetch(`${page.url.pathname}?${q ? `${q}&` : ''}/promo`, {
+				method: 'POST',
+				body,
+				headers: { 'x-sveltekit-action': 'true' }
+			});
+			const result = deserialize(await res.text());
+			if (result.type === 'success' && result.data?.promo) {
+				promo = result.data.promo as AppliedPromo;
+				promoInput = promo.code;
+			} else {
+				promo = null;
+				promoError = (result.type === 'failure' && (result.data?.promoError as string)) || "That promo code isn't valid for dining orders.";
+			}
+		} catch {
+			promoError = 'Could not check that code. Please try again.';
+		} finally {
+			promoBusy = false;
+		}
+	}
+	function removePromo() {
+		promo = null;
+		promoInput = '';
+		promoError = '';
+	}
 	const itemCount = $derived(cart.reduce((n, l) => n + l.quantity, 0));
 
 	// ---- pickup time (computed here, re-checked by the server) ----------------------
@@ -160,7 +211,9 @@ import { tick, untrack } from 'svelte';
 			guestName.trim().length > 0 &&
 			guestPhone.trim().length >= 5 &&
 			(isPre || (pickDate && pickTime)) &&
-			(!delivering || deliveryAddress.trim().length >= 8)
+			(!delivering || deliveryAddress.trim().length >= 8) &&
+			// A code limited per guest is counted by email.
+			(!promoUsable || !promo!.needsEmail || guestEmail.trim().length > 3)
 	);
 	let submitting = $state(false);
 
@@ -178,6 +231,7 @@ import { tick, untrack } from 'svelte';
 			payMode,
 			fulfilment: delivering ? 'delivery' : 'pickup',
 			deliveryAddress: delivering ? deliveryAddress.trim() : undefined,
+			promoCode: promoUsable ? promo!.code : undefined,
 			website: honeypot || undefined,
 			lines: cart.map((l) => ({ menuItemId: l.item.id, quantity: l.quantity, remarks: l.remarks || undefined, addonIds: l.addons.map((a) => a.id) }))
 		})
@@ -684,6 +738,43 @@ Online ordering is closed for today.
 
 {/if}
 
+<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 py-2">
+	<dt class="ledger-label"><label for="orPromo">Promo code</label></dt>
+	<dd class="flex flex-1 flex-col items-end gap-1 text-right">
+		{#if promo}
+			<span>
+				<span class="ledger-data">{promo.code}</span> · {promoTerms(promo)}
+				{#if promoUsable}<span class="ledger-data ml-1">−{peso(promoOff)}</span>{/if}
+				<button type="button" class="ml-2 underline underline-offset-2" onclick={removePromo}>Remove</button>
+			</span>
+			{#if !promoUsable}
+				<span role="alert" class="text-xs text-[var(--ledger-danger)]">This promo can't be used on this order.</span>
+			{/if}
+		{:else}
+			<span class="flex items-center gap-2">
+				<Input
+					id="orPromo"
+					bind:value={promoInput}
+					maxlength={40}
+					placeholder="Add a code"
+					autocomplete="off"
+					class="ledger-field h-9 max-w-[10rem] uppercase"
+					onkeydown={(e) => {
+						if (e.key === 'Enter') {
+							e.preventDefault(); // don't place the order
+							applyPromo();
+						}
+					}}
+				/>
+				<button type="button" class="ledger-btn-ghost min-h-9 px-4" disabled={!promoInput.trim() || promoBusy} onclick={applyPromo}>
+					{promoBusy ? 'Checking…' : 'Apply'}
+				</button>
+			</span>
+			{#if promoError}<span role="alert" class="text-xs text-[var(--ledger-danger)]">{promoError}</span>{/if}
+		{/if}
+	</dd>
+</div>
+
 </dl>
 
 </section>
@@ -722,11 +813,11 @@ Online ordering is closed for today.
 
 					<div>
 
-						<Label for="orEmail" class="ledger-label">Email (optional)</Label>
+						<Label for="orEmail" class="ledger-label">Email{promoUsable && promo?.needsEmail ? '' : ' (optional)'}</Label>
 
 						<Input id="orEmail" type="email" bind:value={guestEmail} autocomplete="email" inputmode="email" class="ledger-field mt-1" />
 
-						<p class="mt-1 text-xs text-[var(--ledger-ink-muted)]">We email your order code and tell you when it is ready.</p>
+						<p class="mt-1 text-xs text-[var(--ledger-ink-muted)]">{promoUsable && promo?.needsEmail ? 'Needed for this promo code. ' : ''}We email your order code and tell you when it is ready.</p>
 
 					</div>
 
@@ -804,13 +895,16 @@ Online ordering is closed for today.
 
 				<button type="submit" class="ledger-btn-primary min-h-12 w-full sm:w-auto" disabled={!ready || !detailsOk || submitting}>
 
-					{submitting ? 'One moment…' : payMode === 'online' ? `Pay ${peso(total)} now` : `Place order · ${peso(total)}`}
+					{submitting ? 'One moment…' : payMode === 'online' ? `Pay ${peso(payTotal)} now` : `Place order · ${peso(payTotal)}`}
 
 				</button>
 
 				<p class="text-xs text-[var(--ledger-ink-muted)]">VAT included. {payMode === 'online' ? 'You will pay on PayMongo’s secure page.' : 'No payment is taken now.'}</p>
 				{#if !detailsOk}
 					<p class="w-full text-xs text-[var(--ledger-danger)]" role="status">Enter your name and mobile number above to continue.</p>
+				{/if}
+				{#if detailsOk && promoUsable && promo?.needsEmail && guestEmail.trim().length <= 3}
+					<p class="w-full text-xs text-[var(--ledger-danger)]" role="status">Enter your email above to use promo {promo.code}.</p>
 				{/if}
 
 			</div>
@@ -846,12 +940,18 @@ Online ordering is closed for today.
 							<span class="ledger-data">{peso(deliveryFee)}</span>
 						</div>
 					{/if}
+					{#if promoUsable}
+						<div class="order-line">
+							<div class="min-w-0 flex-1"><p class="storefront-menu-name">Promo <span class="ledger-data">{promo!.code}</span></p></div>
+							<span class="ledger-data">−{peso(promoOff)}</span>
+						</div>
+					{/if}
 					<div class="order-total">
 						<span>Total <span class="text-xs text-[var(--ledger-ink-muted)]">VAT included</span></span>
-						<span class="ledger-data text-lg">{peso(total)}</span>
+						<span class="ledger-data text-lg">{peso(payTotal)}</span>
 </div>
 {#if step === 1}
-<button type="button" class="ledger-btn-primary mt-4 min-h-12 w-full" disabled={closedToday} onclick={next}>Review order · {peso(total)}</button>
+<button type="button" class="ledger-btn-primary mt-4 min-h-12 w-full" disabled={closedToday} onclick={next}>Review order · {peso(payTotal)}</button>
 {/if}
 {/if}
 </aside>
@@ -862,9 +962,9 @@ Online ordering is closed for today.
 </section>
 
 {#if cart.length > 0 && step === 1}
-<button type="button" onclick={() => (closedToday ? undefined : go(2))} class="order-pill" aria-label="Review your order, {itemCount} items, {peso(total)}">
+<button type="button" onclick={() => (closedToday ? undefined : go(2))} class="order-pill" aria-label="Review your order, {itemCount} items, {peso(payTotal)}">
 		<ShoppingBagIcon class="size-4" aria-hidden="true" />
-		<span>{itemCount} {itemCount === 1 ? 'item' : 'items'} · <span class="ledger-data">{peso(total)}</span></span>
+		<span>{itemCount} {itemCount === 1 ? 'item' : 'items'} · <span class="ledger-data">{peso(payTotal)}</span></span>
 		<span class="order-pill-go">Review order <ArrowRightIcon class="size-4" aria-hidden="true" /></span>
 	</button>
 {/if}

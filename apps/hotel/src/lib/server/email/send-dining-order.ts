@@ -64,6 +64,7 @@ export async function sendDiningOrderEmail(
 			fulfilment: order.fulfilment === 'delivery' ? 'delivery' : 'pickup',
 			deliveryAddress: order.deliveryAddress,
 			deliveryFeeCentavos: order.deliveryFeeCentavos,
+			promo: order.discountKind === 'promo' ? { code: order.discountPromoCode ?? '', discountCentavos: order.discountCentavos } : null,
 			payment: order.paymentStatus === 'paid' ? 'paid' : 'pay_at_venue',
 			remarks: order.remarks,
 			pickupNote: venue?.pickupNote ?? null,

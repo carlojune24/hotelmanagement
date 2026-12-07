@@ -19,7 +19,10 @@ import { FinanceError, businessDateFor } from './finance/shared';
 import { recordCashMovement } from './finance/cash';
 import { diningDrawerId, resolvePaymentAccount } from './finance/payments';
 import { cancelDocument, getBirSettings, issueDiningDocument, listDiningOrderDocuments } from './finance/documents';
-import { computeDiningDiscount, type DiningClaimant } from '../dining-discount';
+import { computeDiningDiscount, promoShares, type DiningClaimant } from '../dining-discount';
+import { splitProportional } from '../room-split';
+import { redeemDiningPromo, resolveDiningPromo } from './dining-promo';
+import { PromoLimitError, assertDiningPromoWithinLimits } from './promo-codes';
 import { getPaymongoClient, isOnlinePaymentEnabled } from './paymongo/client';
 import { createDiningOrder, OrderError, resolveDiningDiscount, type OrderLineInput } from './dining-orders';
 import { heldForReservation } from './dining-hold';
@@ -143,6 +146,8 @@ export interface PlaceOnlineOrderInput {
 	fulfilment?: 'pickup' | 'delivery';
 	deliveryAddress?: string | null;
 	lines: OrderLineInput[];
+	/** A promo code the guest typed (Promos page, set to Dining or Both); taken off before payment. */
+	promoCode?: string | null;
 	now?: Date;
 }
 
@@ -231,6 +236,23 @@ export async function placeOnlineOrder(
 		);
 	if (Number(n) >= 3) throw new OrderError('You already have several open orders. Please wait for them to be ready or contact us.');
 
+	// A promo is checked before anything is created, so a bad or used-up code never leaves an order behind.
+	const guestEmail = input.guestEmail?.trim() || null;
+	const promo = input.promoCode?.trim()
+		? await resolveDiningPromo(input.hotelId, input.promoCode, () => new OrderError("That promo code isn't valid for this order."))
+		: null;
+	if (promo) {
+		if (promo.maxPerEmail != null && !guestEmail) throw new OrderError('Enter your email to use this promo code.');
+		await db.transaction(async (tx) => {
+			try {
+				await assertDiningPromoWithinLimits(tx, promo.id, '00000000-0000-0000-0000-000000000000', guestEmail);
+			} catch (e) {
+				if (e instanceof PromoLimitError) throw new OrderError("That promo code isn't valid for this order.");
+				throw e;
+			}
+		});
+	}
+
 	// Dining accepts a takeaway/delivery order before the kitchen sees it; a reservation pre-order is automatic.
 	const afterPayment = input.orderType === 'pre_order' ? 'new' : 'pending_acceptance';
 	const status = input.payMode === 'online' ? 'pending_payment' : afterPayment;
@@ -252,6 +274,40 @@ export async function placeOnlineOrder(
 		deliveryFeeCentavos: delivering ? cfg.deliveryFeeCentavos : 0,
 		initialStatus: status
 	});
+
+	// The promo is taken off the whole order (delivery fee included), like a discount at the till,
+	// before any payment: PayMongo charges the reduced total. The limit is checked again under lock.
+	if (promo) {
+		try {
+			await db.transaction(async (tx) => {
+				const [o] = await tx.select().from(diningOrders).where(eq(diningOrders.id, created.id)).for('update');
+				const d = computeDiningDiscount(o!, 'promo', 0, 1, 1, promoShares(promo, [o!.totalCentavos])[0]!);
+				if (d.netCentavos <= 0) throw new OrderError("That promo code can't be used on this order.");
+				await redeemDiningPromo(tx, input.hotelId, promo, o!, d.discountCentavos, (m) => new OrderError(m));
+				await tx
+					.update(diningOrders)
+					.set({
+						totalCentavos: d.netCentavos,
+						vatCentavos: d.netVatCentavos,
+						discountVatBeforeCentavos: o!.vatCentavos,
+						discountKind: 'promo',
+						discountPromoCode: promo.code,
+						discountBps: promo.discountBps,
+						discountCentavos: d.discountCentavos,
+						updatedAt: new Date()
+					})
+					.where(eq(diningOrders.id, o!.id));
+				created.totalCentavos = d.netCentavos;
+			});
+		} catch (e) {
+			// Lost the race for the last use (or the code would cover everything): the order never goes ahead.
+			await db
+				.update(diningOrders)
+				.set({ status: 'cancelled', cancelReason: 'Promo code could not be applied.', updatedAt: new Date() })
+				.where(eq(diningOrders.id, created.id));
+			throw e;
+		}
+	}
 
 	// Paying at the restaurant: the order is placed, so confirm we have it now.
 	if (status !== 'pending_payment' && input.guestEmail) void sendDiningOrderEmail(created.id, 'confirmation');
@@ -330,6 +386,15 @@ export async function startDiningCheckout(args: {
 			name: 'Delivery fee',
 			description: 'VAT included',
 			quantity: 1
+		});
+	}
+	// A promo the order was placed with: each line carries its share of it, so the session still adds
+	// up to the reduced total (PayMongo has no negative line).
+	if (order.discountKind === 'promo' && order.discountCentavos > 0) {
+		const reduced = splitProportional(order.totalCentavos, lineItems.map((l) => l.amount));
+		lineItems.forEach((l, i) => {
+			l.amount = reduced[i]!;
+			l.description = `Promo ${order.discountPromoCode ?? ''} applied`.slice(0, 200);
 		});
 	}
 	const sum = lineItems.reduce((s, l) => s + l.amount, 0);
@@ -728,6 +793,8 @@ export interface GuestOrderView {
 	/** 'delivery' when it is being brought to `deliveryAddress`; the fee is already in `totalCentavos`. */
 	fulfilment: 'pickup' | 'delivery';
 	deliveryFeeCentavos: number;
+	/** A promo taken off the order (already out of `totalCentavos`); null when none. */
+	promo: { code: string; discountCentavos: number } | null;
 	deliveryAddress: string | null;
 	/** Set once staff have sent the delivery out with a rider. */
 	riderName: string | null;
@@ -795,6 +862,7 @@ export async function getOrderForGuest(hotelId: string, timezone: string, code: 
 		vatCentavos: order.vatCentavos,
 		fulfilment: order.fulfilment === 'delivery' ? 'delivery' : 'pickup',
 		deliveryFeeCentavos: order.deliveryFeeCentavos,
+		promo: order.discountKind === 'promo' ? { code: order.discountPromoCode ?? '', discountCentavos: order.discountCentavos } : null,
 		deliveryAddress: order.deliveryAddress,
 		riderName: order.riderName,
 		riderPhone: order.riderPhone,

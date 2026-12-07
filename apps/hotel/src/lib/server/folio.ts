@@ -20,6 +20,7 @@ import {
 } from './db/schema/index';
 import { writeAudit } from './audit';
 import { describePromoTerms } from './promo-codes';
+import { fullPriceFields, isPlacementPromo, voidDiningPromoUse } from './dining-promo';
 import type { SessionUser } from './auth/session';
 
 /** The transaction object `db.transaction(async (tx) => ...)` hands its callback — derived
@@ -718,16 +719,34 @@ export async function voidFolioCharge(
 		// A restaurant order charged to this room goes back to unpaid, so the cashier can charge
 		// it again or take payment another way. Same transaction: the bill and the order never disagree.
 		if (charge.diningOrderId) {
-			await tx
-				.update(diningOrders)
-				.set({ paymentStatus: 'unpaid', bookingId: null, roomLabel: null, folioChargeId: null, updatedAt: new Date() })
+			const [order] = await tx
+				.select()
+				.from(diningOrders)
 				.where(
 					and(
 						eq(diningOrders.id, charge.diningOrderId),
 						eq(diningOrders.hotelId, hotelId),
 						eq(diningOrders.paymentStatus, 'room_charged')
 					)
-				);
+				)
+				.for('update');
+			if (order) {
+				// A promo taken with the room charge goes with it: back to full price, the use given back.
+				await tx
+					.update(diningOrders)
+					.set({
+						paymentStatus: 'unpaid',
+						bookingId: null,
+						roomLabel: null,
+						folioChargeId: null,
+						...(order.discountKind && !isPlacementPromo(order) ? fullPriceFields(order) : {}),
+						updatedAt: new Date()
+					})
+					.where(eq(diningOrders.id, order.id));
+				if (!isPlacementPromo(order)) {
+					await voidDiningPromoUse(tx, order.id, actor?.id ?? null, `Room charge voided${reason ? `: ${reason}` : ''}`);
+				}
+			}
 		}
 	});
 

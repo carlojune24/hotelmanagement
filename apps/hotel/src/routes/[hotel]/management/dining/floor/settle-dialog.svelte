@@ -97,7 +97,7 @@
 			(method === 'room' && !chosen) ||
 			// Card and e-wallets need the slip's approval no. / the wallet's reference no., like room payments.
 			((method === 'card' || method === 'gcash' || method === 'maya') && !referenceNo.trim()) ||
-			(method !== 'room' && !discountReady) ||
+			!discountReady ||
 			unpaid.length === 0
 	);
 	// Settling frees the table only if everything has also been served.

@@ -9,13 +9,15 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
+	import * as Select from '$lib/components/ui/select/index.js';
 	import XIcon from '@lucide/svelte/icons/x';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import { computeDiningDiscount, type DiningDiscountKind } from '$lib/dining-discount';
+	import { computeDiningDiscount, promoShares, type DiningDiscountKind, type DiningPromoTerms } from '$lib/dining-discount';
 
 	/**
 	 * The discount picker shared by Take payment and Settle: None / Senior·PWD / Staff, and for SC/PWD
-	 * each qualifying guest's name + OSCA/PWD ID and how many dined. Posts `discountKind`, `claimants`
+	 * each qualifying guest's name + OSCA/PWD ID and how many dined; below it a separate Promo row
+	 * (`promo:apply`). Both can be filled in; only the one taking more off is posted. Posts `discountKind`, `claimants`
 	 * (JSON) and `diners`, read by `parseDiscount` in `lib/server/dining-check-actions.ts`. Rates come
 	 * from the Dining layout (Dining settings → Discounts).
 	 */
@@ -29,7 +31,7 @@
 	}: {
 		/** The orders being paid; the preview is worked out per order then summed, like the server. */
 		orders: { totalCentavos: number; vatCentavos: number }[];
-		/** True for a room charge: the discount goes on the room bill there, not here. */
+		/** True for a room charge: only a promo can be given here; other discounts go on the room bill. */
 		off?: boolean;
 		/** Offer only this discount, already picked (Senior / PWD after payment). */
 		only?: DiningDiscountKind | null;
@@ -44,49 +46,79 @@
 
 	const rates = $derived((page.data as { discountRates?: { scPwdBps: number; staffBps: number } }).discountRates ?? { scPwdBps: 0, staffBps: 0 });
 	const pct = (bps: number) => `${bps / 100}%`;
+	type Promo = DiningPromoTerms & { code: string; description: string | null };
+	/** Codes this person may apply (`promo:apply`), from the Dining layout. */
+	const promos = $derived((page.data as { diningPromos?: Promo[] }).diningPromos ?? []);
+	const promoTerms = (p: Promo) =>
+		p.discountType === 'percentage' ? `${pct(p.discountBps ?? 0)} off` : `₱${((p.discountAmountCentavos ?? 0) / 100).toFixed(2)} off`;
+	let promoCode = $state('');
+	const promo = $derived(promos.find((p) => p.code === promoCode) ?? null);
 
 	// svelte-ignore state_referenced_locally
-	let picked = $state<'none' | DiningDiscountKind>(only ?? 'none');
+	let picked = $state<'none' | 'sc_pwd' | 'staff'>((only as 'sc_pwd' | 'staff' | null) ?? 'none');
 	type Claimant = { type: 'senior_citizen' | 'pwd'; name: string; idNumber: string };
 	const blank = (): Claimant => ({ type: 'senior_citizen', name: '', idNumber: '' });
 	let claimants = $state<Claimant[]>([blank()]);
 	// svelte-ignore state_referenced_locally
 	let diners = $state(defaultDiners ? String(defaultDiners) : '');
 
-	// The toggle can be cleared to '', which means none.
-	const kind = $derived(off || !picked ? 'none' : picked);
+	// The toggle can be cleared to '', which means none. A room charge takes only a promo.
+	const chosen = $derived(!picked || off ? 'none' : picked);
 	const dinersN = $derived(Math.floor(Number(diners)) || 0);
+	const scPwdOk = $derived(claimants.every((c) => c.name.trim() && c.idNumber.trim()) && dinersN >= claimants.length);
 
-	$effect(() => {
-		const scPwdOk = claimants.every((c) => c.name.trim() && c.idNumber.trim()) && dinersN >= claimants.length;
-		ready = kind !== 'sc_pwd' || scPwdOk;
-		if (kind === 'none' || (kind === 'sc_pwd' && dinersN < claimants.length)) {
-			discount = null;
-			return;
-		}
-		const bps = kind === 'staff' ? rates.staffBps : rates.scPwdBps;
+	/** Senior / PWD or staff, worked out per order then summed (null when none, or SC/PWD not filled in yet). */
+	const kindPreview = $derived.by((): DiscountPreview | null => {
+		if (chosen === 'none' || (chosen === 'sc_pwd' && dinersN < claimants.length)) return null;
+		const bps = chosen === 'staff' ? rates.staffBps : rates.scPwdBps;
 		const m = Math.max(dinersN, 1);
 		const sum = { net: 0, less: 0, share: 0, vatRemoved: 0, discountOnly: 0 };
 		for (const o of orders) {
-			const r = computeDiningDiscount(o, kind, bps, claimants.length, m);
+			const r = computeDiningDiscount(o, chosen, bps, claimants.length, m);
 			sum.less += r.discountCentavos + r.vatRemovedCentavos;
 			sum.net += r.netCentavos;
 			sum.share += r.shareCentavos;
 			sum.vatRemoved += r.vatRemovedCentavos;
 			sum.discountOnly += r.discountCentavos;
 		}
-		discount = {
-			...sum,
-			label: kind === 'sc_pwd' ? 'senior / PWD discount and VAT' : 'staff discount',
-			guests: claimants.length,
-			diners: m,
-			bps
-		};
+		return { ...sum, label: chosen === 'sc_pwd' ? 'senior / PWD discount and VAT' : 'staff discount', guests: claimants.length, diners: m, bps };
+	});
+
+	/** The promo, worked out the same way the server does (a fixed amount split across the orders). */
+	const promoPreview = $derived.by((): DiscountPreview | null => {
+		if (!promo) return null;
+		const shares = promoShares(promo, orders.map((o) => o.totalCentavos));
+		const sum = { net: 0, less: 0 };
+		orders.forEach((o, i) => {
+			const r = computeDiningDiscount(o, 'promo', 0, 1, 1, shares[i] ?? 0);
+			sum.less += r.discountCentavos;
+			sum.net += r.netCentavos;
+		});
+		return { ...sum, share: 0, vatRemoved: 0, discountOnly: sum.less, label: `promo ${promo.code}`, guests: 0, diners: 1, bps: promo.discountBps ?? 0 };
+	});
+	// The server refuses a promo that leaves nothing to pay.
+	const promoCoversAll = $derived(!!promo && promoShares(promo, orders.map((o) => o.totalCentavos)).some((sh, i) => orders[i]!.totalCentavos - sh <= 0));
+
+	// One discount per order: when both are filled in, the one that takes more off is applied and the
+	// other is shown as not applied. A tie goes to Senior / PWD or staff (it carries its own records).
+	const winner = $derived.by((): 'none' | 'sc_pwd' | 'staff' | 'promo' => {
+		const usablePromo = promoPreview && !promoCoversAll ? promoPreview : null;
+		if (kindPreview && usablePromo) return usablePromo.less > kindPreview.less ? 'promo' : chosen;
+		if (usablePromo) return 'promo';
+		return kindPreview ? chosen : 'none';
+	});
+
+	$effect(() => {
+		// Senior / PWD must be complete while it's picked, so the comparison is real; a promo that covers
+		// the whole bill can't be submitted.
+		ready = (chosen !== 'sc_pwd' || scPwdOk) && !(promoCoversAll && !kindPreview);
+		discount = winner === 'promo' ? promoPreview : winner === 'none' ? null : kindPreview;
 	});
 </script>
 
-<input type="hidden" name="discountKind" value={kind} />
-{#if !off && !only && (rates.scPwdBps > 0 || rates.staffBps > 0)}
+<input type="hidden" name="discountKind" value={winner} />
+{#if winner === 'promo'}<input type="hidden" name="promoCode" value={promoCode} />{/if}
+{#if !only && !off && (rates.scPwdBps > 0 || rates.staffBps > 0)}
 	<div>
 		<Label class="text-xs">Discount</Label>
 		<ToggleGroup.Root type="single" bind:value={picked} variant="outline" class="mt-1 w-full">
@@ -98,10 +130,46 @@
 				<ToggleGroup.Item value="staff" class="flex-1">Staff {pct(rates.staffBps)}</ToggleGroup.Item>
 			{/if}
 		</ToggleGroup.Root>
+		{#if kindPreview && winner === 'promo'}
+			<p class="mt-1 text-xs text-ink-muted">Not applied: promo {promo?.code} takes more off this bill.</p>
+		{/if}
 	</div>
 {/if}
 
-{#if kind === 'sc_pwd'}
+{#if !only && promos.length > 0}
+	<div>
+		<Label for="discountPromoCode" class="text-xs">Promo</Label>
+		<div class="mt-1 flex items-center gap-2">
+			<Select.Root type="single" bind:value={promoCode}>
+				<Select.Trigger id="discountPromoCode" class="w-full {promo && winner !== 'promo' ? 'text-ink-muted' : ''}">
+					{promo ? `${promo.code} · ${promoTerms(promo)}` : 'No promo'}
+				</Select.Trigger>
+				<Select.Content>
+					{#each promos as p (p.code)}
+						<Select.Item value={p.code} label="{p.code} · {promoTerms(p)}">
+							<span class="font-medium">{p.code}</span>
+							<span class="text-ink-muted">· {promoTerms(p)}{p.description ? ` · ${p.description}` : ''}</span>
+						</Select.Item>
+					{/each}
+				</Select.Content>
+			</Select.Root>
+			{#if promo}
+				<Button type="button" variant="ghost" size="icon" class="size-9 shrink-0 text-ink-muted" aria-label="Remove promo" onclick={() => (promoCode = '')}>
+					<XIcon class="size-4" />
+				</Button>
+			{/if}
+		</div>
+		{#if promoCoversAll}
+			<p class="mt-1 text-xs text-danger">This promo would cover the whole bill. Choose a smaller one, or none.</p>
+		{:else if promo && kindPreview && winner !== 'promo'}
+			<p class="mt-1 text-xs text-ink-muted">Not applied: the {chosen === 'sc_pwd' ? 'senior / PWD' : 'staff'} discount takes more off. Only one discount per bill.</p>
+		{:else if off}
+			<p class="mt-1 text-xs text-ink-muted">Senior / PWD and staff discounts go on the room bill instead.</p>
+		{/if}
+	</div>
+{/if}
+
+{#if chosen === 'sc_pwd'}
 	<fieldset class="space-y-1.5">
 		<legend class="text-xs font-medium text-ink">Senior / PWD guests</legend>
 		<input type="hidden" name="claimants" value={JSON.stringify(claimants)} />

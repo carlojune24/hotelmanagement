@@ -291,7 +291,7 @@ test.describe.serial('SC/PWD per head', () => {
 		const id = (c: string) => sql`select id from promo_codes where code = ${c}`;
 		for (const code of promoCodes) {
 			const [p] = await id(code);
-			if (p) await act(page, 'settings/rates?/updatePromoCode', { id: p.id as string, code, discountType: 'percentage', discountPct: '1', isActive: '' }).catch(() => undefined);
+			if (p) await act(page, 'promos?/updatePromoCode', { id: p.id as string, code, discountType: 'percentage', discountPct: '1', isActive: '' }).catch(() => undefined);
 		}
 		await page.close();
 	});
@@ -454,7 +454,7 @@ test.describe.serial('SC/PWD per head', () => {
 		const staff = await browser.newPage();
 		await setPaused(staff, true); // so an online booking confirms without PayMongo
 		const mk = async (code: string, pct: string) => {
-			const r = await act(staff, 'settings/rates?/createPromoCode', { code, discountType: 'percentage', discountPct: pct, description: 'E2E sc/pwd' });
+			const r = await act(staff, 'promos?/createPromoCode', { code, discountType: 'percentage', discountPct: pct, description: 'E2E sc/pwd' });
 			expect(r.ok, r.text).toBe(true);
 			promoCodes.push(code);
 		};

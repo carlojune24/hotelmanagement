@@ -531,8 +531,10 @@ export const diningOrders = pgTable(
 		// --- discount taken at settle (see `lib/dining-discount.ts`) ---
 		// `totalCentavos` / `vatCentavos` above are already net of it (they stay "what the guest pays");
 		// the pre-discount total is `total + discount + discountVatRemoved`.
-		/** 'sc_pwd' or 'staff'. Null when no discount. */
+		/** 'sc_pwd', 'staff' or 'promo'. Null when no discount. */
 		discountKind: text('discount_kind'),
+		/** 'promo' only: the code as redeemed (snapshot; `promo_redemptions` holds the audit row). */
+		discountPromoCode: text('discount_promo_code'),
 		/** Snapshot of the % used (basis points), so a later settings change never rewrites history. */
 		discountBps: integer('discount_bps'),
 		discountCentavos: bigint('discount_centavos', { mode: 'number' }).notNull().default(0),
