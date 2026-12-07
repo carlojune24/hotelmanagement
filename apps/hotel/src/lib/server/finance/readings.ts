@@ -34,6 +34,7 @@ async function diningScPwd(hotelId: string, businessDate: string) {
 			total: diningOrders.totalCentavos,
 			discount: diningOrders.discountCentavos,
 			vatRemoved: diningOrders.discountVatRemovedCentavos,
+			promo: diningOrders.promoDiscountCentavos,
 			vatBefore: diningOrders.discountVatBeforeCentavos,
 			bps: diningOrders.discountBps,
 			claimants: diningOrders.discountClaimants,
@@ -54,7 +55,7 @@ async function diningScPwd(hotelId: string, businessDate: string) {
 	let vatRemoved = 0;
 	for (const r of rows) {
 		const n = r.claimants?.length ?? 1;
-		const before = { totalCentavos: r.total + r.discount + r.vatRemoved, vatCentavos: r.vatBefore ?? r.vatRemoved };
+		const before = { totalCentavos: r.total + r.discount + r.vatRemoved + r.promo, vatCentavos: r.vatBefore ?? r.vatRemoved };
 		exempt += computeDiningDiscount(before, 'sc_pwd', r.bps ?? 0, n, r.diners ?? n).vatExemptCentavos;
 		discount += r.discount;
 		vatRemoved += r.vatRemoved;

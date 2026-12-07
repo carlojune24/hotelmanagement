@@ -60,6 +60,8 @@ async function loadOrders(hotelId: string, where: ReturnType<typeof eq>): Promis
 		deliveryFeeCentavos: o.deliveryFeeCentavos,
 		discountKind: o.discountKind,
 		discountPromoCode: o.discountPromoCode,
+		promoBps: o.promoBps,
+		promoDiscountCentavos: o.promoDiscountCentavos,
 		discountBps: o.discountBps,
 		discountCentavos: o.discountCentavos,
 		discountVatRemovedCentavos: o.discountVatRemovedCentavos,

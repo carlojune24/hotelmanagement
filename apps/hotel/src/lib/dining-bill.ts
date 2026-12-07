@@ -14,8 +14,10 @@ export interface BillOrderInput {
 	deliveryFeeCentavos?: number;
 	/** A discount given at settle; `totalCentavos` is already net of it, so it prints as "Less:" lines. */
 	discountKind?: string | null;
-	/** 'promo' only: the code redeemed. */
+	/** A promo, taken after the discount above (they stack): its code, % (null: fixed) and amount. */
 	discountPromoCode?: string | null;
+	promoBps?: number | null;
+	promoDiscountCentavos?: number;
 	discountBps?: number | null;
 	discountCentavos?: number;
 	discountVatRemovedCentavos?: number;
@@ -65,14 +67,22 @@ export const isSettled = (o: { paymentStatus: string }) => o.paymentStatus === '
 export const describeItem = (name: string, addons: string[]) => (addons.length > 0 ? `${name} (${addons.join(', ')})` : name);
 
 function discountLines(o: BillOrderInput): BillLine[] {
-	if (!o.discountKind) return [];
 	const less = (description: string, c: number): BillLine => ({ orderCode: o.code, description, quantity: 1, unitPriceCentavos: -c, lineTotalCentavos: -c });
 	const p = `${(o.discountBps ?? 0) / 100}%`;
-	if (o.discountKind === 'staff') return [less(`Less: Staff discount ${p}`, o.discountCentavos ?? 0)];
-	if (o.discountKind === 'promo') return [less(`Less: Promo ${o.discountPromoCode ?? ''}${o.discountBps ? ` ${p}` : ''}`, o.discountCentavos ?? 0)];
 	const share = o.discountGuests && o.discountDiners ? `, ${o.discountGuests} of ${o.discountDiners}` : '';
-	return [less(`Less: VAT exempt (senior / PWD share${share})`, o.discountVatRemovedCentavos ?? 0), less(`Less: Senior / PWD discount ${p}`, o.discountCentavos ?? 0)];
+	const kind =
+		o.discountKind === 'staff'
+			? [less(`Less: Staff discount ${p}`, o.discountCentavos ?? 0)]
+			: o.discountKind === 'sc_pwd'
+				? [less(`Less: VAT exempt (senior / PWD share${share})`, o.discountVatRemovedCentavos ?? 0), less(`Less: Senior / PWD discount ${p}`, o.discountCentavos ?? 0)]
+				: [];
+	const promo = (o.promoDiscountCentavos ?? 0) > 0 ? [less(promoLessLabel(o.discountPromoCode, o.promoBps), o.promoDiscountCentavos!)] : [];
+	return [...kind, ...promo];
 }
+
+/** "Less: Promo ANNIV10 10%" (a fixed amount shows no %). Shared by the bill and the receipt. */
+export const promoLessLabel = (code: string | null | undefined, bps: number | null | undefined) =>
+	`Less: Promo ${code ?? ''}${bps ? ` ${bps / 100}%` : ''}`;
 
 export function buildBill(orders: BillOrderInput[]): BillTotals {
 	const live = orders.filter(isBillable);

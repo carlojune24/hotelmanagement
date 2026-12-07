@@ -1,6 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import type { db } from './db/index';
 import { promoRedemptions, type DiningOrder, type PromoCode } from './db/schema/index';
+import { priceDiningOrders, type DiningClaimant, type DiningKindTerms, type HeldPromo, type PricedDiningOrder } from '$lib/dining-discount';
 import { PromoLimitError, assertDiningPromoWithinLimits, findRedeemablePromoCode } from './promo-codes';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -48,28 +49,58 @@ export async function redeemDiningPromo(
 	});
 }
 
-/**
- * A promo the guest typed when placing an online order: it is part of the order's price from the
- * start (PayMongo charges the reduced total), not something given at the till. Voiding a later
- * payment or room charge keeps it, unlike a discount given at settle.
- */
-export const isPlacementPromo = (o: Pick<DiningOrder, 'source' | 'discountKind'>) =>
-	o.source === 'online' && o.discountKind === 'promo';
+/** What the order costs with no discount at all (its totals are stored net of them). */
+export const fullPrice = (o: Pick<DiningOrder, 'totalCentavos' | 'vatCentavos' | 'discountCentavos' | 'discountVatRemovedCentavos' | 'promoDiscountCentavos' | 'discountVatBeforeCentavos'>) => ({
+	totalCentavos: o.totalCentavos + o.discountCentavos + o.discountVatRemovedCentavos + o.promoDiscountCentavos,
+	vatCentavos: o.discountVatBeforeCentavos ?? o.vatCentavos
+});
 
-/** The columns that put a discounted order back to its full price (and no discount). */
-export function fullPriceFields(o: Pick<DiningOrder, 'totalCentavos' | 'vatCentavos' | 'discountCentavos' | 'discountVatRemovedCentavos' | 'discountVatBeforeCentavos'>) {
+/** The promo already on an order, to be taken again when it is re-priced; null when none. */
+export const heldPromoOf = (o: Pick<DiningOrder, 'discountPromoCode' | 'promoBps' | 'promoDiscountCentavos'>): HeldPromo | null =>
+	o.discountPromoCode ? { bps: o.promoBps, centavos: o.promoDiscountCentavos } : null;
+
+/** Senior / PWD or staff chosen at the till, with the claimants' names (for the order's snapshot). */
+export type KindChoice = { kind: 'sc_pwd' | 'staff'; bps: number; claimants: DiningClaimant[]; diners: number };
+export const kindTerms = (k: KindChoice | null): DiningKindTerms | null =>
+	k ? { kind: k.kind, bps: k.bps, claimants: k.claimants.length, diners: k.diners } : null;
+
+/**
+ * The order's columns for a price from `priceDiningOrders`. `promo` is a promo given now; without it
+ * the order keeps the promo it held (if any).
+ */
+export function pricedFields(
+	o: DiningOrder,
+	r: PricedDiningOrder,
+	kind: KindChoice | null,
+	promo: Pick<PromoCode, 'code' | 'discountType' | 'discountBps'> | null
+) {
+	const any = r.kind != null || r.promoCentavos > 0;
+	const promoCode = promo?.code ?? (r.promoCentavos > 0 ? o.discountPromoCode : null);
 	return {
-		totalCentavos: o.totalCentavos + o.discountCentavos + o.discountVatRemovedCentavos,
-		vatCentavos: o.discountVatBeforeCentavos ?? o.vatCentavos,
-		discountVatBeforeCentavos: null,
-		discountKind: null,
-		discountPromoCode: null,
-		discountBps: null,
-		discountCentavos: 0,
-		discountVatRemovedCentavos: 0,
-		discountClaimants: null,
-		discountDiners: null
+		totalCentavos: r.netCentavos,
+		vatCentavos: r.netVatCentavos,
+		discountVatBeforeCentavos: any ? fullPrice(o).vatCentavos : null,
+		discountKind: kind?.kind ?? null,
+		discountBps: kind?.bps ?? null,
+		discountCentavos: r.kind?.discountCentavos ?? 0,
+		discountVatRemovedCentavos: r.kind?.vatRemovedCentavos ?? 0,
+		discountClaimants: kind?.kind === 'sc_pwd' ? kind.claimants : null,
+		discountDiners: kind?.kind === 'sc_pwd' ? kind.diners : null,
+		discountPromoCode: promoCode,
+		promoDiscountCentavos: promoCode ? r.promoCentavos : 0,
+		promoBps: promo ? (promo.discountType === 'percentage' ? promo.discountBps : null) : promoCode ? o.promoBps : null,
+		promoPlaced: promo ? false : promoCode ? o.promoPlaced : false
 	};
+}
+
+/**
+ * When a payment or room charge is voided, the discounts given with it go: back to the full price.
+ * A promo the online order was placed with is part of its price, so it is taken again on the full price.
+ */
+export function undoTillDiscountFields(o: DiningOrder) {
+	const keep = o.promoPlaced ? heldPromoOf(o) : null;
+	const [r] = priceDiningOrders([{ ...fullPrice(o), held: keep }], null, null);
+	return pricedFields(keep ? o : { ...o, discountPromoCode: null }, r!, null, null);
 }
 
 /** Gives a promo use back when the order's payment or room charge is voided. */

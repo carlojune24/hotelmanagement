@@ -148,7 +148,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 					id: diningOrders.id,
 					code: diningOrders.code,
 					vat: diningOrders.vatCentavos,
-					discountKind: diningOrders.discountKind
+					discountKind: diningOrders.discountKind,
+					discountPromoCode: diningOrders.discountPromoCode,
+					promoBps: diningOrders.promoBps,
+					promoDiscountCentavos: diningOrders.promoDiscountCentavos,
+					discountVatBeforeCentavos: diningOrders.discountVatBeforeCentavos
 				})
 				.from(diningOrders)
 				.where(
@@ -219,17 +223,24 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			bookingCode: r.bookingOrderId ? r.bookingOrderId.slice(0, 8).toUpperCase() : null,
 			tables: links.filter((l) => l.reservationId === r.id).map((l) => l.name),
 			preOrder: (() => {
+				// A promo a pre-order was placed with: the payment dialogs re-price from the full price.
+				const promoOf = (o: (typeof preOrderRows)[number]) => ({
+					discountPromoCode: o.discountPromoCode,
+					promoBps: o.promoBps,
+					promoDiscountCentavos: o.promoDiscountCentavos,
+					discountVatBeforeCentavos: o.discountVatBeforeCentavos
+				});
 				const mine = preOrderRows.filter((o) => o.reservationId === r.id && o.status !== 'cancelled');
 				if (mine.length === 0) return null;
 				return {
 					/** Orders still to pay, for the Take payment button. */
 					unpaid: mine
 						.filter((o) => o.paymentStatus === 'unpaid')
-						.map((o) => ({ id: o.id, code: o.code, totalCentavos: o.total, vatCentavos: o.vat, guestName: r.guestName, tableLabel: null })),
+						.map((o) => ({ ...promoOf(o), id: o.id, code: o.code, totalCentavos: o.total, vatCentavos: o.vat, guestName: r.guestName, tableLabel: null })),
 					/** Paid with no discount yet: a Senior / PWD can still be applied (the difference refunded). */
 					discountable: mine
 						.filter((o) => o.paymentStatus === 'paid' && !o.discountKind)
-						.map((o) => ({ id: o.id, code: o.code, totalCentavos: o.total, vatCentavos: o.vat, guestName: r.guestName })),
+						.map((o) => ({ ...promoOf(o), id: o.id, code: o.code, totalCentavos: o.total, vatCentavos: o.vat, guestName: r.guestName })),
 					count: mine.length,
 					totalCentavos: mine.reduce((s, o) => s + o.total, 0),
 					paid: mine.every((o) => o.paymentStatus === 'paid' || o.paymentStatus === 'room_charged'),

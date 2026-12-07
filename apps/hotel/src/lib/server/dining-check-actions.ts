@@ -49,14 +49,15 @@ export function toDiscountChoice(d: {
 	diners?: number;
 	promoCode?: string;
 }): DiningDiscountChoice | null {
-	return d.discountKind === 'none'
-		? null
-		: { kind: d.discountKind, claimants: d.claimants, diners: d.diners, promoCode: d.promoCode };
+	const promoCode = d.promoCode?.trim() || undefined;
+	// No Senior / PWD or staff but a promo picked: a promo alone. With one, the promo stacks on it.
+	if (d.discountKind === 'none') return promoCode ? { kind: 'promo', promoCode } : null;
+	return { kind: d.discountKind, claimants: d.claimants, diners: d.diners, promoCode };
 }
 
 /** A promo on a dining check needs `promo:apply` (granted per role in Settings → Roles). */
-function requirePromoApply(event: RequestEvent, d: { discountKind: string }) {
-	if (d.discountKind === 'promo') requireCap(event.locals.user, event.locals.role, 'promo:apply');
+function requirePromoApply(event: RequestEvent, d: { discountKind: string; promoCode?: string }) {
+	if (d.discountKind === 'promo' || d.promoCode?.trim()) requireCap(event.locals.user, event.locals.role, 'promo:apply');
 }
 
 export async function settleTableAction(event: RequestEvent) {

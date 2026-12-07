@@ -16,9 +16,9 @@ import { writeAudit } from './audit';
 import type { SessionUser } from './auth/session';
 import type { PaymentMethod } from './finance/payments';
 import { chargeDiningOrderToRoom } from './dining-room-charge';
-import { OrderError, cancelDiningOrder, payDiningOrder, resolveDiningDiscount, type DiningDiscountChoice } from './dining-orders';
-import { computeDiningDiscount, promoShares } from '../dining-discount';
-import { resolveDiningPromo } from './dining-promo';
+import { OrderError, cancelDiningOrder, payDiningOrder, promoCodeOf, resolveKindChoice, type DiningDiscountChoice } from './dining-orders';
+import { priceDiningOrders } from '../dining-discount';
+import { fullPrice, heldPromoOf, kindTerms, resolveDiningPromo } from './dining-promo';
 import { loadHolds } from './dining-reservations';
 import { HOLDING_STATUSES, localParts, zonedToUtc } from '../dining-slots';
 import { checkStage, summarizeCheck, type CheckOrderLite, type CheckSummary } from '../dining-checks';
@@ -42,6 +42,12 @@ export interface OpenCheck extends CheckSummary {
 		vatCentavos: number;
 		/** Already discounted ('sc_pwd' / 'staff'), so no second discount is offered. */
 		discountKind: string | null;
+		/** A promo the order holds (an online order placed with one), its % (null: fixed) and amount. */
+		discountPromoCode: string | null;
+		promoBps: number | null;
+		promoDiscountCentavos: number;
+		/** Before any discount, for the Settle dialog's preview (it re-prices from the full price). */
+		discountVatBeforeCentavos: number | null;
 		guestName: string | null;
 		/** Everything the table panel's bill breakdown needs (`buildBill`, same as the printed bill). */
 		deliveryFeeCentavos: number;
@@ -94,6 +100,10 @@ export async function listOpenChecks(hotelId: string, venueId?: string | null): 
 			/** For the Settle dialog's discount preview. */
 			vatCentavos: diningOrders.vatCentavos,
 			discountKind: diningOrders.discountKind,
+			discountPromoCode: diningOrders.discountPromoCode,
+			promoBps: diningOrders.promoBps,
+			promoDiscountCentavos: diningOrders.promoDiscountCentavos,
+			discountVatBeforeCentavos: diningOrders.discountVatBeforeCentavos,
 			guestName: diningOrders.guestName,
 			deliveryFeeCentavos: diningOrders.deliveryFeeCentavos,
 			discountBps: diningOrders.discountBps,
@@ -214,22 +224,20 @@ export async function settleCheck(args: {
 	if (args.discount && args.discount.kind !== 'promo' && args.method === 'room') {
 		throw new OrderError('A discount can\'t go on a room charge. Take payment here, or apply it on the room bill.');
 	}
-	let dueOf = (o: DiningOrder) => o.totalCentavos;
-	// A promo is one discount for the whole table: a fixed amount is split across its unpaid orders.
-	let discountOf = (_o: DiningOrder) => args.discount ?? null;
-	if (args.discount?.kind === 'promo') {
-		const promo = await resolveDiningPromo(args.hotelId, args.discount.promoCode, (m) => new OrderError(m));
-		const shares = promoShares(promo, unpaid.map((o) => o.totalCentavos));
-		const shareOf = new Map(unpaid.map((o, i) => [o.id, shares[i]!]));
-		discountOf = (o) => ({ ...args.discount!, promoCentavos: shareOf.get(o.id) ?? 0 });
-		dueOf = (o) => computeDiningDiscount(o, 'promo', 0, 1, 1, shareOf.get(o.id) ?? 0).netCentavos;
-		if (unpaid.some((o) => dueOf(o) <= 0)) throw new OrderError('That promo would cover the whole bill. Use a smaller promo, or none.');
-	} else if (args.discount) {
-		const [h] = await db.select({ config: hotels.config }).from(hotels).where(eq(hotels.id, args.hotelId)).limit(1);
-		const r = resolveDiningDiscount(h?.config, args.discount);
-		const kind = args.discount.kind;
-		dueOf = (o) => computeDiningDiscount(o, kind, r.bps, r.claimants.length, r.diners).netCentavos;
-	}
+	const promoCode = promoCodeOf(args.discount);
+	const holder = promoCode ? unpaid.find((o) => o.discountPromoCode) : undefined;
+	if (holder) throw new OrderError(`Order ${holder.code} already has promo ${holder.discountPromoCode}. One promo per order: settle without a promo.`);
+	const [h] = args.discount ? await db.select({ config: hotels.config }).from(hotels).where(eq(hotels.id, args.hotelId)).limit(1) : [];
+	const kind = resolveKindChoice(h?.config, args.discount);
+	const promo = promoCode ? await resolveDiningPromo(args.hotelId, promoCode, (m) => new OrderError(m)) : null;
+	// Priced together: Senior / PWD or staff on each order's full price, then the promo off what is left
+	// (a fixed amount is one discount for the whole table, split across its unpaid orders).
+	const priced = kind || promo ? priceDiningOrders(unpaid.map((o) => ({ ...fullPrice(o), held: heldPromoOf(o) })), kindTerms(kind), promo) : null;
+	const pricedOf = new Map(unpaid.map((o, i) => [o.id, priced?.[i]]));
+	const dueOf = (o: DiningOrder) => pricedOf.get(o.id)?.netCentavos ?? o.totalCentavos;
+	if (priced && unpaid.some((o) => dueOf(o) <= 0)) throw new OrderError('That promo would cover the whole bill. Use a smaller promo, or none.');
+	const discountOf = (o: DiningOrder) =>
+		args.discount ? { ...args.discount, ...(promo ? { promoCentavos: pricedOf.get(o.id)?.promoCentavos ?? 0 } : {}) } : null;
 	const owed = unpaid.reduce((s, o) => s + dueOf(o), 0);
 
 	if (unpaid.length > 0) {
@@ -282,7 +290,7 @@ export async function settleCheck(args: {
 				changeCentavos,
 				bookingId: args.method === 'room' ? (args.bookingId ?? null) : null,
 				discountKind: args.discount?.kind ?? null,
-				promoCode: args.discount?.kind === 'promo' ? (args.discount.promoCode ?? null) : null,
+				promoCode,
 				documents: documents.map((d) => d.formattedNo),
 				documentError: documentErrors[0] ?? null
 			}

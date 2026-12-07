@@ -9,6 +9,7 @@
 	import * as Select from '$lib/components/ui/select/index.js';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import DiscountFields, { type DiscountPreview } from './discount-fields.svelte'
+	import { pricedInput } from './priced-input';
 
 	/**
 	 * Senior / PWD on an order already paid in full (a pre-order paid ahead, or a guest who shows their ID
@@ -23,7 +24,7 @@
 		open: boolean;
 		/** Starting diner count, e.g. the seated reservation's party size. */
 		defaultDiners?: number | null;
-		order: { id: string; code: string; guestName: string | null; totalCentavos: number; vatCentavos: number } | null;
+		order: ({ id: string; code: string; guestName: string | null } & Parameters<typeof pricedInput>[0]) | null;
 	} = $props();
 
 	const peso = (c: number) =>
@@ -109,7 +110,7 @@
 				>
 					<input type="hidden" name="orderId" value={order.id} />
 					{#key session}
-						<DiscountFields orders={[order]} only="sc_pwd" {defaultDiners} bind:discount bind:ready />
+						<DiscountFields orders={[pricedInput(order)]} only="sc_pwd" {defaultDiners} bind:discount bind:ready />
 					{/key}
 
 					<!-- The working, line by line: only the qualifying guests' share is discounted. -->
@@ -117,6 +118,10 @@
 						<dt class="text-ink-muted">Paid for the order</dt>
 						<dd class="text-right tabular-nums text-ink">{peso(order.totalCentavos)}</dd>
 						{#if discount}
+							{#if discount.promo > 0}
+								<dt class="text-ink-muted">Full price, before promo {order.discountPromoCode}</dt>
+								<dd class="text-right tabular-nums text-ink-muted">{peso(discount.gross)}</dd>
+							{/if}
 							<dt class="text-ink">Their share, {discount.guests} of {discount.diners} {discount.diners === 1 ? 'diner' : 'diners'}</dt>
 							<dd class="text-right tabular-nums text-ink">{peso(discount.share)}</dd>
 							{#if discount.vatRemoved > 0}
@@ -125,6 +130,10 @@
 							{/if}
 							<dt class="pl-3 text-ink-muted">Less: {discount.bps / 100}% of {peso(discount.share - discount.vatRemoved)}</dt>
 							<dd class="text-right tabular-nums text-ink-muted">−{peso(discount.discountOnly)}</dd>
+							{#if discount.promo > 0}
+								<dt class="text-ink-muted">Less: promo {order.discountPromoCode}, again on what is left</dt>
+								<dd class="text-right tabular-nums text-ink-muted">−{peso(discount.promo)}</dd>
+							{/if}
 							<dt class="border-t border-border pt-1.5 text-ink-muted">New total</dt>
 							<dd class="border-t border-border pt-1.5 text-right tabular-nums text-ink">{peso(discount.net)}</dd>
 							<dt class="font-medium text-ink">Refund to the guest</dt>

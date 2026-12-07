@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { stationIdFor } from '$lib/server/test-station';
-import { computeDiningDiscount, promoShares } from '$lib/dining-discount';
+import { computeDiningDiscount, priceDiningOrders, promoShares } from '$lib/dining-discount';
 
 describe('promoShares (pure)', () => {
 	it('takes a % off each order', () => {
@@ -13,6 +13,19 @@ describe('promoShares (pure)', () => {
 		expect(shares.reduce((a, b) => a + b, 0)).toBe(10_000);
 		expect(shares).toEqual([6_667, 3_333]);
 		expect(promoShares({ discountType: 'fixed_amount', discountBps: null, discountAmountCentavos: 99_999 }, [500])).toEqual([500]);
+	});
+	it('stacks: Senior / PWD on the full price first, then the promo off what is left', () => {
+		const [r] = priceDiningOrders([{ totalCentavos: 11_200, vatCentavos: 1_200 }], { kind: 'sc_pwd', bps: 2000, claimants: 1, diners: 1 }, { discountType: 'percentage', discountBps: 1000, discountAmountCentavos: null });
+		// 11,200 → VAT 1,200 off and 20% of 10,000 → 8,000; then 10% of 8,000.
+		expect(r).toMatchObject({ promoCentavos: 800, netCentavos: 7_200, netVatCentavos: 0 });
+		expect(r!.kind).toMatchObject({ discountCentavos: 2_000, vatRemovedCentavos: 1_200 });
+	});
+	it('a promo an order holds is taken again on its new amount; a fixed one keeps its share', () => {
+		const sc = { kind: 'sc_pwd' as const, bps: 2000, claimants: 1, diners: 1 };
+		expect(priceDiningOrders([{ totalCentavos: 11_200, vatCentavos: 1_200, held: { bps: 1000, centavos: 1_120 } }], sc, null)[0]).toMatchObject({ promoCentavos: 800, netCentavos: 7_200 });
+		expect(priceDiningOrders([{ totalCentavos: 11_200, vatCentavos: 1_200, held: { bps: null, centavos: 500 } }], sc, null)[0]).toMatchObject({ promoCentavos: 500, netCentavos: 7_500 });
+		// Nothing new chosen: the held promo comes out exactly as it was.
+		expect(priceDiningOrders([{ totalCentavos: 11_200, vatCentavos: 1_200, held: { bps: 1000, centavos: 1_120 } }], null, null)[0]).toMatchObject({ promoCentavos: 1_120, netCentavos: 10_080, netVatCentavos: 1_080 });
 	});
 	it('a promo shrinks the VAT with the order, like the staff discount', () => {
 		const r = computeDiningDiscount({ totalCentavos: 11_200, vatCentavos: 1_200 }, 'promo', 0, 1, 1, 1_120);
@@ -81,7 +94,7 @@ describe.skipIf(!hasDb)('promo codes on dining (live DB)', async () => {
 		o.payDiningOrder({ hotelId, orderId, method: 'card', referenceNo: 'REF-1', documents: 'none', discount: promoCode ? { kind: 'promo', promoCode } : null });
 
 	beforeAll(async () => {
-		const [h] = await db.insert(s.hotels).values({ slug: tag, name: 'Promo test', orgRef: mintRef('org') }).returning();
+		const [h] = await db.insert(s.hotels).values({ slug: tag, name: 'Promo test', orgRef: mintRef('org'), config: { dining: { staffDiscountBps: 1000 } } }).returning();
 		hotelId = h!.id;
 		await seedFinanceDefaults(db, hotelId);
 		const [v] = await db.insert(s.diningItems).values({ hotelId, title: 'Cafe' }).returning();
@@ -101,7 +114,7 @@ describe.skipIf(!hasDb)('promo codes on dining (live DB)', async () => {
 		const ord = await order(11_200);
 		const r = await payCard(ord.id, 'dine10');
 		expect(r.totalCentavos).toBe(10_080);
-		expect(await row(ord.id)).toMatchObject({ paymentStatus: 'paid', totalCentavos: 10_080, discountKind: 'promo', discountPromoCode: 'DINE10', discountCentavos: 1_120 });
+		expect(await row(ord.id)).toMatchObject({ paymentStatus: 'paid', totalCentavos: 10_080, discountKind: null, discountPromoCode: 'DINE10', promoDiscountCentavos: 1_120, promoBps: 1000, promoPlaced: false });
 		expect(await liveUses(ord.id)).toHaveLength(1);
 	});
 
@@ -130,7 +143,7 @@ describe.skipIf(!hasDb)('promo codes on dining (live DB)', async () => {
 		expect((await row(second.id)).paymentStatus).toBe('unpaid');
 
 		await o.voidDiningOrderPayment({ hotelId, orderId: first.id, reason: 'wrong code', actor: null });
-		expect(await row(first.id)).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 10_000, discountKind: null, discountPromoCode: null, discountCentavos: 0 });
+		expect(await row(first.id)).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 10_000, discountKind: null, discountPromoCode: null, promoDiscountCentavos: 0 });
 		expect(await liveUses(first.id)).toHaveLength(0);
 		expect((await countPromoUses([p.id])).get(p.id) ?? 0).toBe(0);
 
@@ -148,7 +161,7 @@ describe.skipIf(!hasDb)('promo codes on dining (live DB)', async () => {
 
 		const r = await c.settleCheck({ hotelId, checkId, method: 'gcash', referenceNo: 'REF-2', documents: 'none', discount: { kind: 'promo', promoCode: 'TABLE100' } });
 		expect(r.totalCentavos).toBe(20_000);
-		expect((await row(a.id)).discountCentavos + (await row(b.id)).discountCentavos).toBe(10_000);
+		expect((await row(a.id)).promoDiscountCentavos + (await row(b.id)).promoDiscountCentavos).toBe(10_000);
 		expect((await countPromoUses([p.id])).get(p.id)).toBe(1);
 	});
 
@@ -175,14 +188,59 @@ describe.skipIf(!hasDb)('promo codes on dining (live DB)', async () => {
 
 		await rc.chargeDiningOrderToRoom({ hotelId, orderId: ord.id, bookingId: bk!.id, discount: { kind: 'promo', promoCode: 'ROOM20' }, actor: null });
 		const charged = await row(ord.id);
-		expect(charged).toMatchObject({ paymentStatus: 'room_charged', totalCentavos: 8_960, discountKind: 'promo', discountPromoCode: 'ROOM20' });
+		expect(charged).toMatchObject({ paymentStatus: 'room_charged', totalCentavos: 8_960, discountKind: null, discountPromoCode: 'ROOM20', promoDiscountCentavos: 2_240 });
 		const [line] = await db.select().from(s.folioCharges).where(eq(s.folioCharges.id, charged.folioChargeId!));
 		expect(line).toMatchObject({ totalCentavos: 8_960, taxCentavos: 960, unitPriceCentavos: 8_000 });
 		expect(line!.description).toContain('promo ROOM20');
 		expect(await liveUses(ord.id)).toHaveLength(1);
 
 		await folio.voidFolioCharge(hotelId, { kind: 'room', bookingId: bk!.id }, charged.folioChargeId!, 'wrong guest', null);
-		expect(await row(ord.id)).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 11_200, vatCentavos: 1_200, discountKind: null, folioChargeId: null });
+		expect(await row(ord.id)).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 11_200, vatCentavos: 1_200, discountKind: null, discountPromoCode: null, folioChargeId: null });
 		expect(await liveUses(ord.id)).toHaveLength(0);
+	});
+
+	const sc = (name: string) => ({ claimants: [{ type: 'senior_citizen' as const, name, idNumber: 'OSCA-1' }], diners: 1 });
+
+	it('Senior / PWD and a promo stack at payment; voiding takes both off', async () => {
+		await mkPromo('STACK10');
+		const ord = await order(11_200);
+		await o.payDiningOrder({ hotelId, orderId: ord.id, method: 'card', referenceNo: 'REF-3', documents: 'none', discount: { kind: 'sc_pwd', ...sc('Lola'), promoCode: 'STACK10' } });
+		expect(await row(ord.id)).toMatchObject({
+			totalCentavos: 7_200, vatCentavos: 0, discountKind: 'sc_pwd', discountCentavos: 2_000, discountVatRemovedCentavos: 1_200,
+			discountPromoCode: 'STACK10', promoDiscountCentavos: 800, discountVatBeforeCentavos: 1_200
+		});
+		expect(await liveUses(ord.id)).toHaveLength(1);
+		await o.voidDiningOrderPayment({ hotelId, orderId: ord.id, reason: 'test', actor: null });
+		expect(await row(ord.id)).toMatchObject({ totalCentavos: 11_200, vatCentavos: 1_200, discountKind: null, discountCentavos: 0, discountVatRemovedCentavos: 0, discountPromoCode: null, promoDiscountCentavos: 0, discountVatBeforeCentavos: null });
+		expect(await liveUses(ord.id)).toHaveLength(0);
+	});
+
+	it('a table settled with staff + a fixed promo: staff on each order, then the promo split by what is left', async () => {
+		await mkPromo('TABLE30', { discountType: 'fixed_amount', discountBps: null, discountAmountCentavos: 3_000 });
+		const t = await table();
+		const a = await order(20_000, t);
+		const b = await order(10_000, t);
+		const r = await c.settleCheck({ hotelId, checkId: (await row(a.id)).checkId!, method: 'gcash', referenceNo: 'REF-4', documents: 'none', discount: { kind: 'staff', promoCode: 'TABLE30' } });
+		// 10% staff → 18,000 + 9,000; ₱30 split 2:1 → 16,000 + 8,000.
+		expect(r.totalCentavos).toBe(24_000);
+		expect(await row(a.id)).toMatchObject({ totalCentavos: 16_000, discountKind: 'staff', discountCentavos: 2_000, promoDiscountCentavos: 2_000 });
+		expect(await row(b.id)).toMatchObject({ totalCentavos: 8_000, discountKind: 'staff', discountCentavos: 1_000, promoDiscountCentavos: 1_000 });
+	});
+
+	it('an online order placed with a promo: Senior / PWD comes first, the promo again on what is left; a void keeps the promo', async () => {
+		const ord = await order(11_200);
+		// As `placeOnlineOrder` leaves it: 10% off at placement.
+		await db
+			.update(s.diningOrders)
+			.set({ source: 'online', totalCentavos: 10_080, vatCentavos: 1_080, discountVatBeforeCentavos: 1_200, discountPromoCode: 'ONLINE10', promoBps: 1000, promoDiscountCentavos: 1_120, promoPlaced: true })
+			.where(eq(s.diningOrders.id, ord.id));
+		await mkPromo('SECOND');
+		await expect(payCard(ord.id, 'SECOND')).rejects.toThrow(/already has promo ONLINE10/);
+
+		await o.payDiningOrder({ hotelId, orderId: ord.id, method: 'card', referenceNo: 'REF-5', documents: 'none', discount: { kind: 'sc_pwd', ...sc('Lolo') } });
+		expect(await row(ord.id)).toMatchObject({ totalCentavos: 7_200, discountKind: 'sc_pwd', discountPromoCode: 'ONLINE10', promoDiscountCentavos: 800, promoPlaced: true });
+
+		await o.voidDiningOrderPayment({ hotelId, orderId: ord.id, reason: 'test', actor: null });
+		expect(await row(ord.id)).toMatchObject({ paymentStatus: 'unpaid', totalCentavos: 10_080, vatCentavos: 1_080, discountKind: null, discountPromoCode: 'ONLINE10', promoDiscountCentavos: 1_120, promoPlaced: true, discountVatBeforeCentavos: 1_200 });
 	});
 });

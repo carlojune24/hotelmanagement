@@ -31,7 +31,7 @@
 		options: ScPwdChargeOption[];
 		defaultGuests: number;
 		discountBps: number;
-		/** The booking's promo discount: SC/PWD replaces it, never stacks. */
+		/** The booking's promo discount: it stays, and SC/PWD is worked out on the price after it. */
 		promoCentavos?: number;
 		/** Pre-fills the first guest's name (usually the booking guest). */
 		defaultName?: string;
@@ -62,12 +62,11 @@
 			? computeScPwdShare({ lines: picked, claimants: claimants.length, guests: guestsN, discountBps })
 			: null
 	);
-	const promoWins = $derived(promoCentavos > 0 && calc != null && calc.totalReductionCentavos <= promoCentavos);
 
 	$effect(() => {
 		preview = calc;
 		ready =
-			calc != null && !promoWins && claimants.every((c, i) => (c.name.trim() || (firstNameOptional && i === 0)) && c.idNumber.trim());
+			calc != null && claimants.every((c, i) => (c.name.trim() || (firstNameOptional && i === 0)) && c.idNumber.trim());
 	});
 </script>
 
@@ -194,22 +193,13 @@
 					<dt class="text-ink-muted">{pct} discount on {peso(calc.baseAmountCentavos)}</dt>
 					<dd class="tabular-nums">−{peso(calc.discountCentavos)}</dd>
 				</div>
-				{#if promoCentavos > 0}
-					<div class="flex justify-between gap-3">
-						<dt class="text-ink-muted">Promo given back (can't combine)</dt>
-						<dd class="tabular-nums">+{peso(promoCentavos)}</dd>
-					</div>
-				{/if}
 				<div class="flex justify-between gap-3 font-medium text-ink">
 					<dt>Bill goes down by</dt>
-					<dd class="tabular-nums">{peso(calc.totalReductionCentavos - promoCentavos)}</dd>
+					<dd class="tabular-nums">{peso(calc.totalReductionCentavos)}</dd>
 				</div>
 			</dl>
-			{#if promoWins}
-				<p class="px-3 pb-2.5 text-xs text-destructive" role="alert">
-					The promo ({peso(promoCentavos)} off) is already the lower price. Senior/PWD and a promo can't
-					be combined, so keep the promo.
-				</p>
+			{#if promoCentavos > 0}
+				<p class="px-3 pb-2.5 text-xs text-ink-muted">The promo ({peso(promoCentavos)} off) stays. This is worked out on the price after it.</p>
 			{/if}
 		{/if}
 	</div>

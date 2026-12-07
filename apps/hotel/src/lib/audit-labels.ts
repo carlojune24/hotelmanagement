@@ -267,9 +267,13 @@ export function detailOf(action: string, before: Json, after: Json): { detail: s
 			if (method(str(after.method))) bits.push(`by ${method(str(after.method))}`);
 			if (num(after.tenderedCentavos) != null) bits.push(`tendered ${peso(num(after.tenderedCentavos)!)}`);
 			if ((num(after.changeCentavos) ?? 0) > 0) bits.push(`change ${peso(num(after.changeCentavos)!)}`);
-			if ((num(after.discountCentavos) ?? 0) + (num(after.discountVatRemovedCentavos) ?? 0) > 0) {
+			{
 				const k = str(after.discountKind);
-				bits.push(`${k === 'staff' ? 'staff' : k === 'promo' ? `promo ${str(after.promoCode) ?? ''}` : 'senior / PWD'} discount ${peso((num(after.discountCentavos) ?? 0) + (num(after.discountVatRemovedCentavos) ?? 0))}`);
+				const kindOff = (num(after.discountCentavos) ?? 0) + (num(after.discountVatRemovedCentavos) ?? 0);
+				// Older entries kept a promo as discountKind 'promo'; newer ones stack it as promoDiscountCentavos.
+				const promoOff = k === 'promo' ? kindOff : (num(after.promoDiscountCentavos) ?? 0);
+				if (kindOff > 0 && k !== 'promo') bits.push(`${k === 'staff' ? 'staff' : 'senior / PWD'} discount ${peso(kindOff)}`);
+				if (promoOff > 0) bits.push(`promo ${str(after.promoCode) ?? ''} ${peso(promoOff)}`);
 			}
 			amount = num(after.totalCentavos);
 			break;
