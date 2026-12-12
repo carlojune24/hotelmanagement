@@ -49,7 +49,8 @@ const g = (n: number) => n * 1000; // grams / pcs → thousandths
 /** Picks an option in a bits-ui Select by its trigger. */
 async function choose(page: Page, trigger: ReturnType<Page['locator']>, option: string) {
 	await trigger.click();
-	await page.getByRole('option', { name: option, exact: true }).click();
+	// Stock items carry a Dining / Hotel tag after the name.
+	await page.getByRole('option', { name: new RegExp(`^${option}\\s*(Dining|Hotel)?$`) }).click();
 }
 
 async function addItem(page: Page, it: { name: string; dept: string; unit: string; reusable?: boolean; reorder?: { qty: string; unit: string } }) {
@@ -143,7 +144,7 @@ test('purchase order: drafted, approved, cash handed out, liquidated into stock 
 	await page.getByRole('link', { name: `Buy ${PORK}` }).click();
 	await page.waitForURL(/\/purchase-orders\/new\?item=/);
 	await page.waitForLoadState('networkidle');
-	await expect(page.locator('[aria-label="Item 1"]')).toContainText(PORK);
+	await expect(page.locator('[aria-label="Item 1"]')).toHaveValue(PORK);
 
 	// Pork 2 kg, soap 3 dozen = 36 pcs, toothbrushes 10, towels 20.
 	await page.getByRole('spinbutton', { name: 'Quantity of item 1' }).fill('2');
@@ -250,7 +251,13 @@ test('dining: a dish with ingredients takes them from stock, and a cancel gives 
 	const dialog = page.getByRole('dialog');
 	const ingredients = dialog.locator('section', { has: page.getByRole('heading', { name: 'Ingredients' }) });
 	await ingredients.getByRole('button', { name: 'Add item' }).click();
-	await choose(page, ingredients.locator('[aria-label="Item 1"]'), PORK);
+	// Type part of the name: the list narrows to it and Enter picks it.
+	const picker = ingredients.getByRole('combobox', { name: 'Item 1', exact: true });
+	await picker.click();
+	await picker.pressSequentially(PORK.slice(4).toLowerCase());
+	await expect(page.getByRole('option')).toHaveText([new RegExp(PORK)]);
+	await picker.press('Enter');
+	await expect(picker).toHaveValue(PORK);
 	await ingredients.getByRole('spinbutton', { name: 'Quantity of item 1' }).fill('150');
 	await page.screenshot({ path: 'test-results/inventory-recipe.png' });
 	await ingredients.getByRole('button', { name: 'Save ingredients' }).click();
@@ -320,7 +327,7 @@ test('check-in: the room type kit is pre-filled, staff adjust it, and it leaves 
 	await kit.locator('[aria-label="Item 1"]').click();
 	await expect(page.getByRole('option', { name: TOWEL })).toHaveCount(0);
 	await expect(page.getByRole('option', { name: PORK })).toHaveCount(0);
-	await page.getByRole('option', { name: SOAP, exact: true }).click();
+	await page.getByRole('option', { name: SOAP }).click();
 	await kit.getByRole('spinbutton', { name: 'Quantity of item 1' }).fill('1');
 	await kit.getByRole('button', { name: 'Add item' }).click();
 	await choose(page, kit.locator('[aria-label="Item 2"]'), BRUSH);

@@ -4,6 +4,7 @@
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import * as Select from '$lib/components/ui/select/index.js';
+	import ItemCombobox from '$lib/components/staff/item-combobox.svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { UNITS, toMilli, formatQty, type StockBaseUnit } from '$lib/stock-units';
@@ -102,16 +103,9 @@
 				{@const c = byId(row.stockItemId)}
 				{@const total = c && row.unit !== c.unit ? toMilli(Number(row.qty), row.unit, c.unit) : null}
 				<div class="flex flex-wrap items-center gap-2">
-					<Select.Root type="single" value={row.stockItemId} onValueChange={(v) => pick(row, v)}>
-						<Select.Trigger class="min-w-0 flex-1 basis-40" aria-label="Item {i + 1}">
-							<span class="truncate">{c?.name ?? 'Choose an item'}</span>
-						</Select.Trigger>
-						<Select.Content>
-							{#each choices as ch (ch.id)}
-								<Select.Item value={ch.id} label={ch.name} disabled={taken.has(ch.id) && ch.id !== row.stockItemId} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
+					<div class="min-w-0 flex-1 basis-40">
+						<ItemCombobox items={choices} value={row.stockItemId} onPick={(id) => pick(row, id)} disabledIds={taken} label="Item {i + 1}" />
+					</div>
 					<Input bind:value={row.qty} type="number" min="0" step="any" inputmode="decimal" class="w-20 tabular-nums" aria-label="Quantity of item {i + 1}" />
 					<Select.Root type="single" bind:value={row.unit} disabled={!c}>
 						<Select.Trigger class="w-20" aria-label="Unit of item {i + 1}">

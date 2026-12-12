@@ -21,7 +21,7 @@ const onHand = async (name: string) =>
 	Number((await sql`select coalesce(sum(m.qty_milli),0) q from stock_items i left join stock_movements m on m.item_id = i.id where i.hotel_id = ${hotelId} and i.name = ${name} group by i.id`)[0]!.q);
 async function choose(page: Page, trigger: ReturnType<Page['locator']>, option: string | RegExp) {
 	await trigger.click();
-	await page.getByRole('option', { name: option, exact: typeof option === 'string' }).click();
+	await page.getByRole('option', { name: typeof option === 'string' ? new RegExp(`^${option}\\s*(Dining|Hotel)?$`) : option }).click();
 }
 async function noSideScroll(page: Page) {
 	const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
