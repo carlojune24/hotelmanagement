@@ -20,7 +20,7 @@ browser ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared (
 
 | What | Where |
 |---|---|
-| Server | `mmserver@100.109.167.10` (Tailscale), Ubuntu, Node 22 |
+| Server | `mmserver@100.71.30.50` (Tailscale), Ubuntu, Node 22 |
 | Repo / source | `/home/mmserver/mmhotel/` |
 | HR app and build | `/home/mmserver/mmhotel/apps/hr/` (runs `build/index.js`) |
 | App config | `/home/mmserver/mmhotel/apps/hr/.env` (mode 600) |
@@ -37,8 +37,8 @@ The first login was by password, which cannot be typed non-interactively. A key 
 
 ```bash
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519      # on the laptop
-ssh-copy-id mmserver@100.109.167.10                    # asks the password once
-ssh mmserver@100.109.167.10 hostname                   # must print "mmserver" with no prompt
+ssh-copy-id mmserver@100.71.30.50                    # asks the password once
+ssh mmserver@100.71.30.50 hostname                   # must print "mmserver" with no prompt
 ```
 
 `sudo` on the server still needs the account password.
@@ -61,7 +61,7 @@ On the laptop (PostgreSQL 18 client, custom format, no owners or grants):
 
 ```bash
 pg_dump --no-owner --no-privileges -Fc "$DATABASE_URL" -f mm_hr.dump
-scp mm_hr.dump mmserver@100.109.167.10:/tmp/
+scp mm_hr.dump mmserver@100.71.30.50:/tmp/
 ```
 
 On the server:
@@ -85,7 +85,7 @@ sudo rm /tmp/mm_hr.dump /tmp/pgr.dump
 # laptop, from the repo root
 tar --exclude=node_modules --exclude=.git --exclude=build --exclude=.svelte-kit \
     --exclude=.env --exclude='.env.*' --exclude=uploads -czf src.tgz .
-scp src.tgz mmserver@100.109.167.10:/tmp/mmsrc.tgz
+scp src.tgz mmserver@100.71.30.50:/tmp/mmsrc.tgz
 
 # server
 mkdir -p ~/mmhotel && tar xzf /tmp/mmsrc.tgz -C ~/mmhotel

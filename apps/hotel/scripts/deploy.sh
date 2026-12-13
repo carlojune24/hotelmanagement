@@ -5,7 +5,7 @@
 # Needs key-based ssh. The server's apps/hotel/.env is never overwritten.
 set -euo pipefail
 
-HOST="${HOTEL_DEPLOY_HOST:-mmserver@100.109.167.10}"
+HOST="${HOTEL_DEPLOY_HOST:-mmserver@100.71.30.50}"
 DIR="${HOTEL_DEPLOY_DIR:-mmhotel}"   # relative to the server home
 APP="${HOTEL_DEPLOY_PM2:-mm-hotel}"
 PORT="${HOTEL_DEPLOY_PORT:-3011}"

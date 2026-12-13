@@ -5,7 +5,7 @@
 # Needs key-based ssh to the server. The server's apps/hr/.env is never overwritten.
 set -euo pipefail
 
-HOST="${HR_DEPLOY_HOST:-mmserver@100.109.167.10}"
+HOST="${HR_DEPLOY_HOST:-mmserver@100.71.30.50}"
 DIR="${HR_DEPLOY_DIR:-mmhotel}"   # relative to the server home
 APP="${HR_DEPLOY_PM2:-mm-hr}"
 MIGRATE=""; [ "${1:-}" = "--migrate" ] && MIGRATE=1
