@@ -52,7 +52,12 @@ export const updateUserSchema = z
 	.object({
 		...base,
 		id: z.string().uuid(),
-		status: z.enum(['active', 'disabled'])
+		status: z.enum(['active', 'disabled']),
+		/** The employee record behind this login; '' unlinks. */
+		employeeId: z
+			.union([z.literal(''), z.string().uuid()])
+			.default('')
+			.transform((v) => v || null)
 	})
 	.superRefine(roleScope);
 

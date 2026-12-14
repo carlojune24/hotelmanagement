@@ -12,6 +12,8 @@ import {
 import { addDays } from '$lib/roster';
 import { dtrSubmissions } from '$lib/server/db/schema/index';
 import { listSubmittedDtr, type PendingDtr } from './dtr-submissions';
+import { listSubmittedIpcrs } from './ipcr';
+import { ipcrs } from '$lib/server/db/schema/index';
 
 export interface PendingLeave {
 	id: string;
@@ -57,14 +59,17 @@ export interface PendingApprovals {
 	weeks: PendingWeek[];
 	leave: PendingLeave[];
 	overtime: PendingOvertime[];
+	/** Decided on the IPCR page itself, which shows the targets and scores. */
+	ipcr: Awaited<ReturnType<typeof listSubmittedIpcrs>>;
 }
 
 const submitter = users.name;
 
 /** Everything waiting on Main HR across the company, oldest first. */
 export async function listPendingApprovals(): Promise<PendingApprovals> {
-	const [dtr, weeks, leave, overtime] = await Promise.all([
+	const [dtr, ipcr, weeks, leave, overtime] = await Promise.all([
 		listSubmittedDtr(),
+		listSubmittedIpcrs(),
 		db
 			.select({
 				establishmentId: schedulePeriods.establishmentId,
@@ -126,24 +131,26 @@ export async function listPendingApprovals(): Promise<PendingApprovals> {
 		dtr,
 		weeks: weeks.map((w) => ({ ...w, weekEnd: addDays(w.weekStart, 6) })),
 		leave,
-		overtime
+		overtime,
+		ipcr
 	};
 }
 
 /** Cheap total for the sidebar badge. */
 export async function pendingApprovalCount(): Promise<number> {
-	const count = async (table: typeof leaveRequests | typeof overtimeRequests | typeof schedulePeriods | typeof dtrSubmissions) => {
+	const count = async (table: typeof leaveRequests | typeof overtimeRequests | typeof schedulePeriods | typeof dtrSubmissions | typeof ipcrs) => {
 		const [r] = await db
 			.select({ n: sql<number>`count(*)::int` })
 			.from(table)
 			.where(eq(table.status, 'submitted'));
 		return r?.n ?? 0;
 	};
-	const [a, b, c, d] = await Promise.all([
+	const [a, b, c, d, e] = await Promise.all([
 		count(leaveRequests),
 		count(overtimeRequests),
 		count(schedulePeriods),
-		count(dtrSubmissions)
+		count(dtrSubmissions),
+		count(ipcrs)
 	]);
-	return a + b + c + d;
+	return a + b + c + d + e;
 }

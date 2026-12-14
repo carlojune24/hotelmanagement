@@ -27,6 +27,7 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
 			establishments: locals.user.isSystemAdmin || canAnywhere(access, 'establishment:read'),
 			people: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'employee:read'),
 			approvals: approver,
+			ipcr: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'ipcr:read'),
 			payroll: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),
 			// Filed by whoever runs payroll, but a section of its own.
 			announcements: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'announcement:*'),

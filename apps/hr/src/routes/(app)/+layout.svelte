@@ -20,6 +20,7 @@
 	import PalmtreeIcon from '@lucide/svelte/icons/tree-palm';
 	import TimerIcon from '@lucide/svelte/icons/timer';
 import ReceiptIcon from '@lucide/svelte/icons/receipt-text';
+	import ClipboardCheckIcon from '@lucide/svelte/icons/clipboard-check';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import ContactIcon from '@lucide/svelte/icons/contact';
@@ -39,6 +40,7 @@ import ReceiptIcon from '@lucide/svelte/icons/receipt-text';
 		dtr: ClockIcon,
 		leave: PalmtreeIcon,
 overtime: TimerIcon,
+		ipcr: ClipboardCheckIcon,
 		payslips: ReceiptIcon,
 		guide: BookOpenIcon,
 		settings: SettingsIcon
@@ -57,6 +59,7 @@ overtime: TimerIcon,
 			{ seg: 'dashboard', label: 'Dashboard', icon: LayoutDashboardIcon, show: data.nav.dashboard },
 			{ seg: 'establishments', label: 'Establishments', icon: BuildingIcon, show: data.nav.establishments },
 			{ seg: 'approvals', label: 'Approvals', icon: InboxIcon, show: data.nav.approvals },
+			{ seg: 'ipcr', label: 'IPCR', icon: ClipboardCheckIcon, show: data.nav.ipcr },
 			{ seg: 'payroll', label: 'Payroll', icon: WalletIcon, show: data.nav.payroll },
 			{ seg: 'loans', label: 'Loans', icon: HandCoinsIcon, show: data.nav.loans },
 			{ seg: 'bonuses', label: 'Bonuses', icon: GiftIcon, show: data.nav.bonuses },

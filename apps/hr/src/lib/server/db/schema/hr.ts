@@ -1339,3 +1339,73 @@ export const absenceNotes = pgTable(
 		index('absence_notes_establishment_date_idx').on(t.establishmentId, t.date)
 	]
 );
+
+// ---------------------------------------------------------------------------
+// IPCR — Individual Performance Commitment and Review
+// ---------------------------------------------------------------------------
+
+/**
+ * One employee's monthly IPCR at one establishment. The manager writes the targets (commitment) and
+ * scores them at month end (review), then submits; Main HR approves or returns. When the employee is
+ * themselves a manager there, Main HR writes, rates and finalizes it — see `lib/ipcr.ts`.
+ * The final rating is never stored: it is always worked out from the items, which lock on approval.
+ */
+export const ipcrs = pgTable(
+	'ipcrs',
+	{
+		id: pk(),
+		establishmentId: uuid('establishment_id')
+			.notNull()
+			.references(() => establishments.id, { onDelete: 'cascade' }),
+		employeeId: uuid('employee_id')
+			.notNull()
+			.references(() => employees.id, { onDelete: 'cascade' }),
+		/** First day of the rated month. */
+		month: date('month', { mode: 'string' }).notNull(),
+		/** `draft` | `submitted` | `returned` | `approved` */
+		status: text('status').notNull().default('draft'),
+		/** Post at this establishment when the IPCR was started, frozen for the printout. */
+		position: text('position').notNull().default(''),
+		/** Who rated it (the manager, or Main HR for a manager's own IPCR). Frozen name for print. */
+		ratedByUserId: uuid('rated_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		ratedByName: text('rated_by_name').notNull().default(''),
+		submittedAt: timestamp('submitted_at', { withTimezone: true }),
+		decidedByUserId: uuid('decided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		decidedByName: text('decided_by_name').notNull().default(''),
+		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		/** Main HR's reason when it was returned. */
+		returnNote: text('return_note'),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [
+		uniqueIndex('ipcrs_employee_establishment_month_idx').on(t.employeeId, t.establishmentId, t.month),
+		index('ipcrs_establishment_month_idx').on(t.establishmentId, t.month),
+		index('ipcrs_status_idx').on(t.status)
+	]
+);
+
+/** One target on an IPCR: what is committed, what was done, and its Q/E/T scores (1–5, blank allowed). */
+export const ipcrItems = pgTable(
+	'ipcr_items',
+	{
+		id: pk(),
+		ipcrId: uuid('ipcr_id')
+			.notNull()
+			.references(() => ipcrs.id, { onDelete: 'cascade' }),
+		sort: integer('sort').notNull().default(0),
+		/** The output or duty, e.g. "Room cleaning". */
+		indicator: text('indicator').notNull(),
+		/** The success indicator, e.g. "12 rooms per shift, no complaints". */
+		target: text('target').notNull().default(''),
+		actual: text('actual').notNull().default(''),
+		quality: integer('quality'),
+		efficiency: integer('efficiency'),
+		timeliness: integer('timeliness'),
+		remarks: text('remarks').notNull().default('')
+	},
+	(t) => [index('ipcr_items_ipcr_idx').on(t.ipcrId)]
+);
+
+export type Ipcr = typeof ipcrs.$inferSelect;
+export type IpcrItem = typeof ipcrItems.$inferSelect;

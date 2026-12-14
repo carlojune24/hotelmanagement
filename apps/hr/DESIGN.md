@@ -42,6 +42,8 @@ Calm, frosted, high-legibility. A diagonal wash ground, large soft panels, pill 
 Copied from the hotel app's shadcn-svelte set and restyled in place under `src/lib/components/ui/`:
 button (`default` black, `gold`, `outline` white, `ghost`), input (white pill), badge (`ok`, `muted`, `gold` tinted with a dot), table, dialog (`rounded-3xl`), sidebar (pill items, active = black pill), sonner (light).
 
+- **Score pills** (IPCR): a row of five `size-8` circular buttons per criterion, `role=radio`; selected = black (primary), unselected = white pill, read-only = muted digits. Clicking the selected one clears it.
+
 ## Layout
 
 Left collapsible sidebar (sheet on mobile) + inset content on the wash. Page = large light title → one frosted panel containing toolbar (search, filter chips, primary action) and the table. Single-column, scan-first.

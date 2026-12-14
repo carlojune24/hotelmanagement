@@ -1,5 +1,6 @@
-import { boolean, index, integer, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, pgEnum, pgTable, text, timestamp, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { createdAt, pk, updatedAt } from './_shared';
+import { employees } from './hr';
 
 export const userStatus = pgEnum('user_status', ['active', 'disabled']);
 
@@ -15,6 +16,9 @@ export const users = pgTable(
 		status: userStatus('status').notNull().default('active'),
 		/** Break-glass operator flag (seeded account); not a business role. */
 		isSystemAdmin: boolean('is_system_admin').notNull().default(false),
+		/** The person behind this login, if they are on the payroll. Set by Main HR; lets the app stop a
+		 *  manager rating their own IPCR. */
+		employeeId: uuid('employee_id').references((): AnyPgColumn => employees.id, { onDelete: 'set null' }),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
