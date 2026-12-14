@@ -22,6 +22,7 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 			leave: can('leave:file'),
 overtime: can('overtime:file'),
 			leavePolicy: can('leave:*'),
+			ipcr: can('ipcr:read'),
 			payslips: can('payslip:read'),
 			settings: can('schedule:*')
 		}

@@ -35,6 +35,7 @@ export async function listUsers() {
 			name: u.name,
 			email: u.email,
 			status: u.status as 'active' | 'disabled',
+			employeeId: u.employeeId,
 			role: (org?.role ?? mine[0]?.role ?? null) as string | null,
 			establishments: mine.map((m) => ({ id: m.establishmentId, name: m.name }))
 		};
@@ -117,6 +118,7 @@ export async function updateUser(
 		status: 'active' | 'disabled';
 		role: string;
 		establishmentIds: string[];
+		employeeId?: string | null;
 	}
 ) {
 	const target = await db.select().from(users).where(eq(users.id, input.id)).then((r) => r.at(0));
@@ -150,7 +152,12 @@ export async function updateUser(
 	await db.transaction(async (tx) => {
 		await tx
 			.update(users)
-			.set({ name: input.name, status: input.status, updatedAt: new Date() })
+			.set({
+				name: input.name,
+				status: input.status,
+				...(input.employeeId !== undefined ? { employeeId: input.employeeId } : {}),
+				updatedAt: new Date()
+			})
 			.where(eq(users.id, input.id));
 		await writeAccess(tx, input.id, org.id, input.role, input.establishmentIds);
 		// A disabled account is signed out everywhere immediately.

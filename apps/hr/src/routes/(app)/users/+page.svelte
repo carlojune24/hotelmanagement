@@ -76,6 +76,9 @@
 						<Table.Cell>
 							<p class="font-medium">{u.name}{u.id === data.selfId ? ' (you)' : ''}</p>
 							<p class="text-xs text-ink-muted">{u.email}</p>
+							{#if u.role === 'business_manager' && !u.employeeId}
+								<p class="text-xs text-destructive">Link this login to their employee record (edit), so they can’t rate their own IPCR.</p>
+							{/if}
 						</Table.Cell>
 						<Table.Cell>{roleLabel(u.role)}</Table.Cell>
 						<Table.Cell class="text-ink-muted">
@@ -295,6 +298,19 @@
 				{/if}
 
 				{#if dialog === 'edit'}
+					<div class="space-y-1.5">
+						<Label for="uEmployee">Employee record</Label>
+						<select id="uEmployee" name="employeeId" class={selectClass}>
+							<option value="">Not linked</option>
+							{#each data.people as p (p.id)}
+								<option value={p.id} selected={target?.employeeId === p.id}>{p.name} · {p.no}</option>
+							{/each}
+						</select>
+						<p class="text-xs text-ink-muted">
+							The person behind this login, if they are on the payroll. A manager’s own IPCR is then rated by Main HR,
+							never by themselves.
+						</p>
+					</div>
 					<div class="space-y-1.5">
 						<Label for="uStatus">Status</Label>
 						<select id="uStatus" name="status" class={selectClass}>

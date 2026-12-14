@@ -5,13 +5,26 @@ import { writeAudit } from '$lib/server/audit';
 import { listEstablishments } from '$lib/server/establishments';
 import { UserError, createUser, listUsers, resetPassword, updateUser } from '$lib/server/users';
 import { createUserSchema, resetPasswordSchema, updateUserSchema } from '$lib/user-schema';
+import { and, asc, isNull, ne, sql } from 'drizzle-orm';
+import { db } from '$lib/server/db/index';
+import { employees } from '$lib/server/db/schema/index';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	requireCap(locals.user, locals.access, 'user:*');
-	const [users, ests] = await Promise.all([listUsers(), listEstablishments()]);
+	const [users, ests, people] = await Promise.all([
+		listUsers(),
+		listEstablishments(),
+		db
+			.select({ id: employees.id, name: sql<string>`${employees.lastName} || ', ' || ${employees.firstName}`, no: employees.employeeNo })
+			.from(employees)
+			.where(and(isNull(employees.deletedAt), ne(employees.status, 'separated')))
+			.orderBy(asc(employees.lastName), asc(employees.firstName))
+	]);
 	return {
 		users,
+		/** For linking a login to the person behind it (stops a manager rating their own IPCR). */
+		people,
 		establishments: ests.map((e) => ({ id: e.id, name: e.name, status: e.status })),
 		selfId: locals.user!.id
 	};
@@ -69,7 +82,8 @@ export const actions: Actions = {
 				after: {
 					status: parsed.data.status,
 					role: parsed.data.role,
-					establishmentIds: parsed.data.establishmentIds
+					establishmentIds: parsed.data.establishmentIds,
+					employeeId: parsed.data.employeeId
 				}
 			});
 		} catch (e) {

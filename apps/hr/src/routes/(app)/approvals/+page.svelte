@@ -12,7 +12,8 @@
 		data.pending.dtr.length +
 			data.pending.weeks.length +
 			data.pending.leave.length +
-			data.pending.overtime.length
+			data.pending.overtime.length +
+			data.pending.ipcr.length
 	);
 
 	const range = (a: string, b: string) => (a === b ? a : `${a} → ${b}`);
@@ -140,6 +141,21 @@
 		</section>
 	{/if}
 
+	{#if data.pending.ipcr.length}
+		<section class="panel space-y-3 p-5" aria-label="IPCR">
+			<h2 class="text-xl font-light">IPCR</h2>
+			{#each data.pending.ipcr as r (r.id)}
+				<div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/70 p-3">
+					<div>
+						<p class="font-medium">{r.person} · {r.establishmentName}</p>
+						<p class="text-sm text-ink-muted">{r.month} · rated by {r.ratedBy || 'unknown'} · {when(r.submittedAt)}</p>
+					</div>
+					<Button size="sm" variant="gold" href="/{r.establishmentSlug}/ipcr/{r.id}">Review and decide</Button>
+				</div>
+			{/each}
+		</section>
+	{/if}
+
 	<section class="panel space-y-3 p-5" aria-label="DTR hand-off by month">
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<h2 class="text-xl font-light">DTR hand-off</h2>
@@ -185,7 +201,7 @@
 		<div class="hatch rounded-3xl px-6 py-16 text-center">
 			<p class="text-lg">All caught up</p>
 			<p class="mx-auto mt-1 max-w-sm text-sm text-ink-muted">
-				Rosters, leave and overtime sent by managers will appear here.
+				Rosters, leave, overtime and IPCRs sent by managers will appear here.
 			</p>
 		</div>
 	{/if}

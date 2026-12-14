@@ -16,10 +16,12 @@ const MANAGER_CAPS = [
 	'schedule:*',
 	'dtr:*',
 	'leave:file',
-	'overtime:file'
+	'overtime:file',
+	'ipcr:read'
 ];
 // Pay is more sensitive than the roster: only the manager reads released payslips, not the clerk.
-const MANAGER_ONLY_CAPS = [...MANAGER_CAPS, 'payslip:read'];
+// Rating staff (IPCR) is the manager's job too; a clerk can only read them.
+const MANAGER_ONLY_CAPS = [...MANAGER_CAPS, 'payslip:read', 'ipcr:write'];
 
 // shortcut: static role→caps map, not DB-backed rows like the hotel app's `roles` table.
 // Upgrade when a client needs to edit role capabilities without a deploy.
@@ -44,7 +46,7 @@ export const ROLE_SUMMARY: Record<Role, string> = {
 	main_hr: 'Runs HR for the whole company: registers and assigns people, decides approvals, receives DTRs, runs payroll, loans and remittances.',
 	owner_readonly: 'Can look at everything across the company, but cannot change, approve or run anything.',
 	business_manager:
-		'Runs one establishment day to day: roster, DTR, leave and overtime filings. Can read released payslips of their own people. Cannot approve.',
+		'Runs one establishment day to day: roster, DTR, leave and overtime filings, and staff IPCRs. Can read released payslips of their own people. Cannot approve.',
 	hr_clerk:
 		'Does the same day-to-day work as a manager for their establishment, but cannot see payslips or any pay. Cannot approve.'
 };
@@ -59,6 +61,7 @@ export const ABILITY_ROWS: Array<{ label: string; cap: string }> = [
 	{ label: 'Import biometrics, edit and send the DTR', cap: 'dtr:write' },
 	{ label: 'File leave and overtime (Main HR approves)', cap: 'leave:file' },
 	{ label: 'Read released payslips', cap: 'payslip:read' },
+	{ label: 'Write and rate staff IPCRs', cap: 'ipcr:write' },
 	{ label: 'Approve or reject filings', cap: 'approval:decide' },
 	{ label: 'Register employees and assign them', cap: 'employee:write' },
 	{ label: 'Run payroll, loans and remittances', cap: 'payroll:write' }
