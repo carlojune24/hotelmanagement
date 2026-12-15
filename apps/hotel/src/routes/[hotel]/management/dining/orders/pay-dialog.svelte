@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
@@ -189,7 +190,7 @@
 							<ToggleGroup.Item value="card" class="flex-1">Card</ToggleGroup.Item>
 							<ToggleGroup.Item value="gcash" class="flex-1">GCash</ToggleGroup.Item>
 							<ToggleGroup.Item value="maya" class="flex-1">Maya</ToggleGroup.Item>
-							<ToggleGroup.Item value="room" class="flex-1">Room</ToggleGroup.Item>
+							{#if page.data.hotel?.modules?.rooms !== false}<ToggleGroup.Item value="room" class="flex-1">Room</ToggleGroup.Item>{/if}
 						</ToggleGroup.Root>
 						<input type="hidden" name="method" value={method} />
 						<input type="hidden" name="bookingId" value={bookingId} />

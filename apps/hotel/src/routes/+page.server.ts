@@ -4,6 +4,9 @@ import { db } from '$lib/server/db/index';
 import { amenities, hotelAmenities, hotels, ratePlans, roomTypes } from '$lib/server/db/schema/index';
 import { firstHotelSlugForUser } from '$lib/server/auth/login';
 import { parseBranding } from '$lib/server/branding';
+import { listDiningItems } from '$lib/server/dining';
+import { loadOnlineOrderingConfig } from '$lib/server/dining-online';
+import { parseModules } from '$lib/modules';
 import { getPlatformBrand } from '$lib/server/platform-brand';
 import type { PageServerLoad } from './$types';
 
@@ -55,6 +58,19 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const typesOf = new Map(types.map((t) => [t.id, t.n]));
 	const amenitiesOf = new Map<string, string[]>();
 	for (const a of amen) amenitiesOf.set(a.id, [...(amenitiesOf.get(a.id) ?? []), a.name]);
+
+	// A restaurant's card shows its venue categories and leads to ordering when that is switched on.
+	const restaurantOf = new Map<string, { categories: string[]; orderable: boolean }>();
+	for (const h of rows) {
+		if (parseModules(h.config).rooms) continue;
+		const venues = await listDiningItems(h.id);
+		let orderable = false;
+		for (const v of venues.filter((d) => d.onlineOrdersEnabled)) {
+			if ((await loadOnlineOrderingConfig(h.id, v.id))?.enabled) orderable = true;
+		}
+		const categories = [...new Set(venues.map((v) => v.category).filter((c): c is string => !!c))];
+		restaurantOf.set(h.id, { categories, orderable });
+	}
 	return {
 		signedIn: false as const,
 		logoUrl: brand.logoUrl,
@@ -70,7 +86,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 				address: b.contactAddress ?? null,
 				phone: b.contactPhone ?? null,
 				email: b.contactEmail ?? null,
-				amenities: (amenitiesOf.get(h.id) ?? []).slice(0, 5),
+				amenities: restaurantOf.has(h.id) ? [] : (amenitiesOf.get(h.id) ?? []).slice(0, 5),
+				/** Null for a hotel; a dining-only property's venue categories and whether it takes online orders. */
+				restaurant: restaurantOf.get(h.id) ?? null,
 				roomTypes: typesOf.get(h.id) ?? 0,
 				fromCentavos: fromOf.get(h.id) ?? null,
 				// Hero first, then the gallery; the card's arrows page through these.

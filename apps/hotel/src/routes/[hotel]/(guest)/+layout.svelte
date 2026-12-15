@@ -175,9 +175,12 @@
 		{@render children()}
 	{/if}
 	<FloatingInvoice {cart} hotelSlug={data.hotel.slug} visible={!showStepChrome} />
-	<SupportChatWidget
-		hotelSlug={data.hotel.slug}
-		hotelName={data.hotel.name}
-		lift={showStepChrome || cart.items.length > 0}
-	/>
+	<!-- shortcut: support chat is off for restaurants (no rooms) for now; show it there once dining support is staffed. -->
+	{#if data.modules.rooms}
+		<SupportChatWidget
+			hotelSlug={data.hotel.slug}
+			hotelName={data.hotel.name}
+			lift={showStepChrome || cart.items.length > 0}
+		/>
+	{/if}
 </div>

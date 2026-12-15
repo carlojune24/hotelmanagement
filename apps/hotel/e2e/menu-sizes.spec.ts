@@ -52,6 +52,8 @@ test('a size sets the dish price, and the guest must pick one', async ({ page })
 
 	// 3 Guest: the card shows the cheapest size, a size is required, and the total uses the size price
 	await page.goto(`/${SLUG}/dining/order`);
+	// The menu opens on one category; search finds the new dish wherever it sits.
+	await page.getByPlaceholder('Search the menu').fill(DISH);
 	const dish = page.locator('.order-dish', { hasText: DISH });
 	test.skip((await dish.count()) === 0, 'The new dish is not on the online order page (first venue does not take online orders?).');
 	await expect(dish.getByText('from ₱100.00')).toBeVisible();
@@ -95,6 +97,8 @@ test('sizes typed on the dish itself: Biryani good for 2 / 4 / 6', async ({ page
 
 	// Guest: pick "Good for 4", the line costs ₱650
 	await page.goto(`/${SLUG}/dining/order`);
+	// The menu opens on one category; search finds the new dish wherever it sits.
+	await page.getByPlaceholder('Search the menu').fill(biryani);
 	const dish = page.locator('.order-dish', { hasText: biryani });
 	test.skip((await dish.count()) === 0, 'The new dish is not on the online order page.');
 	await expect(dish.getByText('from ₱350.00')).toBeVisible();

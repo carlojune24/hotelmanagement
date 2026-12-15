@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-15T02:54:23.944Z",
+        "reason": "project decision: CLAUDE.md and DESIGN.md name Inter as the fixed body font of all three design worlds"
+      }
+    ]
+  }
+}

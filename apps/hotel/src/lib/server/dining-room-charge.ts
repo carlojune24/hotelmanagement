@@ -21,8 +21,15 @@ import { OrderError, promoCodeOf, type DiningDiscountChoice } from './dining-ord
 import { priceDiningOrders, type DiningPromoTerms } from '$lib/dining-discount';
 import { fullPrice, pricedFields, redeemDiningPromo, resolveDiningPromo } from './dining-promo';
 import { vatPortion } from '$lib/dining-orders';
+import { parseModules } from '$lib/modules';
 
 type Actor = SessionUser | null;
+
+/** A restaurant (rooms module off) has no room bills: refuse here so every charge path is covered. */
+async function assertRoomsOn(hotelId: string) {
+	const [h] = await db.select({ config: hotels.config }).from(hotels).where(eq(hotels.id, hotelId)).limit(1);
+	if (!parseModules(h?.config).rooms) throw new OrderError('This property has no rooms, so nothing can be charged to a room.');
+}
 
 export interface InHouseGuest {
 	bookingId: string;
@@ -113,6 +120,7 @@ export async function chargeDiningLinesToRoom(args: {
 		if (!Number.isInteger(l.unitPriceCentavos) || l.unitPriceCentavos <= 0) throw new OrderError('Every line needs a positive price.');
 	}
 
+	await assertRoomsOn(args.hotelId);
 	const inHouse = (await listInHouseGuests(args.hotelId)).find((g) => g.bookingId === args.bookingId);
 	if (!inHouse) throw new OrderError('That guest is not checked in, so their room cannot be charged.');
 
@@ -187,6 +195,7 @@ export async function chargeDiningOrderToRoom(args: {
 	discount?: DiningDiscountChoice | null;
 	actor: Actor;
 }): Promise<{ chargeId: string; roomLabel: string; guestName: string; bookingCode: string }> {
+	await assertRoomsOn(args.hotelId);
 	const inHouse = (await listInHouseGuests(args.hotelId)).find((g) => g.bookingId === args.bookingId);
 	if (!inHouse) throw new OrderError('That guest is not checked in, so their room cannot be charged.');
 	if (args.discount && args.discount.kind !== 'promo') {

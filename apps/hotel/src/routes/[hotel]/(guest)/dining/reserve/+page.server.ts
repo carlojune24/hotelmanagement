@@ -26,7 +26,13 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const timezone = locals.hotel!.timezone;
 
 	const venues = await db
-		.select({ id: diningItems.id, title: diningItems.title, tagline: diningItems.tagline })
+		.select({
+			id: diningItems.id,
+			title: diningItems.title,
+			tagline: diningItems.tagline,
+			photos: diningItems.photos,
+			operatingHours: diningItems.operatingHours
+		})
 		.from(diningItems)
 		.where(
 			and(
@@ -77,9 +83,19 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		? await getSlotsForDate({ hotelId, venueId: venue.id, timezone, date, partySize: party })
 		: null;
 
+	const photos = (venue.photos as { url: string; tag: string }[] | null) ?? [];
 	return {
-		venues,
-		venue,
+		venues: venues.map(({ id, title }) => ({ id, title })),
+		venue: {
+			id: venue.id,
+			title: venue.title,
+			tagline: venue.tagline,
+			operatingHours: venue.operatingHours,
+			cover: photos.find((p) => p.tag === 'cover')?.url ?? photos[0]?.url ?? null
+		},
+		/** Booking online needs a table big enough for one guest and online payment (the pre-order is paid up front). */
+		bookable: bookable.partyCap >= 1 && orderAhead !== null,
+		advanceDays: bookable.cfg.advanceDays,
 		partyCap: bookable.partyCap,
 		hoursNote: `${bookable.cfg.seatingOpen}–${bookable.cfg.lastSeating}`,
 		today,

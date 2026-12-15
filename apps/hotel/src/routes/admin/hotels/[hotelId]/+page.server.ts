@@ -1,13 +1,14 @@
 import { error, fail } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db/index';
-import { hotels, invites, memberships, roles, users } from '$lib/server/db/schema/index';
+import { bookings, hotels, invites, memberships, roles, users } from '$lib/server/db/schema/index';
 import { writeAudit } from '$lib/server/audit';
 import { createInvite, revokeInvite } from '$lib/server/auth/invite';
 import { sendStaffInvite } from '$lib/server/email/send-invite';
 import { requirePlatformAdmin } from '$lib/server/auth/rbac';
 import { slugError } from '$lib/server/tenant';
+import { KIND_MODULES, kindOf, mergeModulesIntoConfig, parseModules } from '$lib/modules';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Platform admin only ever grants/revokes the protected `hotel_admin` role here — every
@@ -52,7 +53,7 @@ export const load: PageServerLoad = async ({ params }) => {
 			)
 		);
 
-	return { hotel, members, pendingInvites };
+	return { hotel, members, pendingInvites, kind: kindOf(parseModules(hotel.config)) };
 };
 
 const configSchema = z.object({
@@ -170,6 +171,41 @@ export const actions: Actions = {
 			after: { status: status.data }
 		});
 		return { ok: `Hotel is now ${status.data}.` };
+	},
+
+	/** Hotel / hotel + dining / restaurant. Turning a module off only hides its pages: no data is deleted. */
+	setKind: async (event) => {
+		requirePlatformAdmin(event.locals.user);
+		const fd = await event.request.formData();
+		const kind = z.enum(['hotel', 'hotel-dining', 'restaurant']).safeParse(fd.get('kind'));
+		if (!kind.success) return fail(400, { error: 'Invalid type.' });
+		const hotel = await getHotelOr404(event.params.hotelId!);
+		const before = kindOf(parseModules(hotel.config));
+
+		// Turning rooms off hides live stays from the front desk: make the admin say so twice.
+		if (!KIND_MODULES[kind.data].rooms && fd.get('confirm') !== 'yes') {
+			const [live] = await db
+				.select({ n: count() })
+				.from(bookings)
+				.where(and(eq(bookings.hotelId, hotel.id), inArray(bookings.status, ['pending_payment', 'confirmed', 'checked_in'])));
+			const n = live?.n ?? 0;
+			if (n > 0) return fail(409, { error: `${n} live booking${n === 1 ? '' : 's'} would be hidden.`, confirmKind: kind.data });
+		}
+
+		await db
+			.update(hotels)
+			.set({ config: mergeModulesIntoConfig(hotel.config, KIND_MODULES[kind.data]), updatedAt: new Date() })
+			.where(eq(hotels.id, hotel.id));
+		await writeAudit({
+			hotelId: hotel.id,
+			actor: event.locals.user,
+			action: 'hotel.set_kind',
+			entityType: 'hotel',
+			entityId: hotel.id,
+			before: { kind: before },
+			after: { kind: kind.data }
+		});
+		return { ok: 'Type updated.' };
 	},
 
 	inviteMember: async (event) => {

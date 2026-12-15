@@ -144,6 +144,18 @@ Meetings & Events and Contact Us stay hotel-admin-editable from `management/sett
 
 The Contact section of Branding settings also carries a real interactive map (`lib/components/staff/location-picker.svelte`, Leaflet + OpenStreetMap tiles — free, no API key, unlike Google's JS API — a deliberate choice to keep this app's "no map API key anywhere" posture intact even for the staff-side picker) below the Address field: click to drop a pin, drag to move it, "Clear pin" to fall back to the address-search embed. `contactLat`/`contactLng` submit as two hidden inputs alongside the rest of the branding form — same single `?/updateBranding` action, no separate endpoint. Client-only (Leaflet touches `window`), so the map itself only initializes in `onMount`, dynamically imported to keep it out of the SSR bundle.
 
+### Order Online menu (`/dining/order`, step 1)
+- A search field ("Search the menu") is followed by category chips with mono counts. The menu opens on the first category and shows **one category at a time**; "All" comes last. Searching looks across every category and reports "N dishes match".
+- On desktop the chips wrap, so there's nothing to drag. Below 48rem they become one swipeable row. The restaurant home's menu tabs follow the same rule (they wrap on desktop, and the bar is sticky on phones only).
+
+### Reserve a Table (`/dining/reserve`)
+- **Step rail:** `1 When · 2 Time · 3 Your details · 4 Dishes & payment`, numbered in mono. Done and current steps are filled with the accent.
+- **When:** a row of day chips (today plus up to 13 days, with weekday and a mono date; the selected chip is filled with the accent). It is followed by a visible "Or pick a date" field and a − N + guest stepper. The stepper buttons are GET submits, so it works without scripts.
+- **Time:** slot chips grouped into Morning, Lunch, Afternoon and Dinner.
+- **Layout:** two columns from 56rem, with a sticky summary card on the right (venue cover photo, hours, then a ruled Date / Guests / Time list). Below 56rem the card sits above the steps, without the photo.
+- **Unavailable:** when no table can seat a guest, or online payment isn't connected, no form is shown. Instead an "Online booking isn't open yet" card offers Call, Contact us and See the menu.
+- **Back link:** a restaurant's goes back to its menu (`/#menu`).
+
 ### Dining at the Table (`/dining/t/{token}`)
 
 The table QR menu, in the same Woven Ledger world as the pickup order page and reusing its classes (`.order-chip`, `.order-dish`, `.order-row`, `.order-addons`, `.order-stepper`, `.order-ledger`, `.order-total`, `.order-pill`, `.storefront-menu-*`) — nothing new in `woven-ledger.css`. A guest scans the code printed on their table and lands on one page, phone first: a mono-and-Literata header ("Table 4", the venue above it as a `.ledger-label`, the area beneath), a one-line lede that says what happens (a waiter confirms each order; you pay at the cash desk), then — only once they have ordered — **Your orders**: ruled rows with the order code in mono, the time, one plain sentence for where it is (Waiting for the restaurant to confirm · Sent to the kitchen · Being prepared · Ready, on its way to your table · Served · Not accepted, with the reason the waiter gave), the dishes, and a quiet "Cancel this order" link only while nobody has accepted it. Below that, the menu: category chips scroll sideways (Soup, Appetizers, Mains, Desserts, Beverages, Coffee — the venue's own sections), then ruled dish rows with name, description, an optional plate photo and the price in the mono register; a dish with add-ons opens inline under its row exactly as on the pickup page. The cart is the `.order-ledger` panel (sticky beside the menu from `lg`, a floating `.order-pill` that jumps to it on a phone) and holds the whole checkout: lines with steppers, "This round" total, an optional name and note, and one flat accent button, **Send to the kitchen · ₱…**. There is no payment step and no contact form: the order is a request until staff accept it. After a round is placed the page returns to itself with a one-line confirmation and the order listed above the menu; **Ask for the bill** appears once the table has an accepted order. The page polls every 10 seconds while anything is in flight. A rotated or retired code shows the guest error page ("This table code is not valid any more. Please ask your waiter for help.") rather than a menu. The guest's own order codes live in an httpOnly cookie, so a neighbouring table or a screenshot of the URL shows nothing. Source: `routes/[hotel]/(guest)/dining/t/[token]`, `lib/server/dining-qr.ts`.
@@ -274,6 +286,21 @@ Two distinct headers, never both on screen at once. On the five wizard steps (`d
      frontmatter block, held by the Woven Ledger world above; every value here is copied from
      the shipped scoped CSS. This world is deliberately separate from both the Woven Ledger
      guest world above and the staff app's shadcn/oklch operate shell. -->
+
+### Addendum (2026-12-15): Restaurant variant (dining-only property)
+
+A property is a Hotel, Hotel + dining, or Restaurant (`hotels.config.modules`, `$lib/modules.ts`; set by the platform admin on `/admin/hotels/{id}`). A Restaurant stays inside this world. It uses the same paper, ink, woven accent, display font and ruled rows, and only the content order changes. The home page reads **Hero → About → From our kitchen → Menu → Visit us → Gallery → Reviews → Footer**. The body lives in `(guest)/restaurant-home.svelte`, which is used only by restaurant homes; `/dining` and hotel homes are untouched.
+- **Hero:** the branding hero image, falling back to the first venue's cover photo, so a new restaurant never shows an empty weave. It shows the name, the tagline (falling back to the venue category), and "Open {hours}" in mono. The primary button is Order online, else Reserve a table. The secondary "See the menu" is always `sf-btn--light`, since the hero is always dark and outline buttons vanish on it. `.sf-hero-actions` keeps both buttons on one line at one height.
+- **From our kitchen:** up to 8 available dishes that have photos, one per category first. They show as square photos with the name in the display font and the price in mono: a 4-up grid on desktop, a scroll-snap rail on phones. Tapping one opens the shared `DishOrderChoice`.
+- **Menu (`#menu`):** a printed-menu ledger, one category at a time. A fully open 200-dish menu is an endless scroll, especially on phones.
+  - **Sticky bar** under the site nav: a pill search field (16px text, so iOS doesn't zoom) above a scrolling row of category tabs. Each tab shows its name and a mono count; the selected tab is filled with the accent.
+  - **Panel** shows only the selected category. Its heading has a 2px ink rule and a mono count. Each dish row has a 56px thumbnail, the name, a dotted leader and a mono price right-aligned, with a two-line description below. The list runs in two columns from 56rem.
+  - **Search** matches name and description across every category and shows the results grouped by category, with "N dishes match …" or an empty state with "Clear search".
+  - **Tapping:** a dish row is a button only when the venue takes orders or reservations. A sold-out dish is dimmed and flagged.
+- **Visit us:** hours per venue (mono), address, phone and email as ruled facts, plus Reserve and "Map & directions".
+- **Nav / footer:** the nav drops Rooms, Amenities and Events. "Dining" becomes "Menu" → `#menu`. The CTA is Order online, else Reserve a table, else See the menu. The footer CTA reads "A table at {name} is waiting."
+- **Group landing card (`/`):** the facts line reads "Restaurant · {venue categories}" and amenity chips are hidden. The button is "Order online" when online ordering is on, else "See the menu".
+- A Hotel with dining off hides every Dining link and card, and `/dining*` returns 404.
 
 # Design System: MM Hotel — Accountable Forms (print)
 

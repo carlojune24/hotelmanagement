@@ -56,6 +56,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies, route }) => {
 			currency: locals.hotel.currency,
 			vatRateBps: locals.hotel.vatRateBps
 		},
+		modules: locals.hotel.modules,
 		// Decided on the server: the client's route can differ during hydration (e.g. a crawler that can't reach /api).
 		isHome: route.id === '/[hotel]/(guest)',
 		indexable: INDEXABLE_ROUTES.has(route.id ?? ''),

@@ -6,11 +6,15 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import * as Table from '$lib/components/ui/table/index.js';
+	import * as Select from '$lib/components/ui/select/index.js';
+	import { KIND_LABELS, type PropertyKind } from '$lib/modules';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	let kind = $state<PropertyKind>('hotel-dining');
 
 	const badgeClass: Record<string, string> = {
 		draft: 'border-border bg-surface text-ink-muted',
@@ -88,6 +92,17 @@
 						class="mt-1"
 					/>
 					<p class="mt-1 text-xs text-ink-muted">Guests and staff reach it at /slug</p>
+				</div>
+				<div>
+					<Label for="kind">Type</Label>
+					<Select.Root type="single" name="kind" bind:value={kind}>
+						<Select.Trigger id="kind" class="mt-1 w-full">{KIND_LABELS[kind]}</Select.Trigger>
+						<Select.Content>
+							{#each Object.entries(KIND_LABELS) as [value, label] (value)}
+								<Select.Item {value} {label} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
 				</div>
 				<Button type="submit" class="w-full">Create draft</Button>
 			</form>

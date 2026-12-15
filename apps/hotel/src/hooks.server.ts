@@ -10,6 +10,7 @@ import {
 	getMembershipRole,
 	loadHotelBySlug
 } from '$lib/server/tenant';
+import { routeAllowed } from '$lib/modules';
 import { platformOrigin } from '$lib/server/hotel-origin';
 import { startJobRunner } from '$lib/server/jobs/boss';
 import { writeErrorLog } from '$lib/server/error-log';
@@ -64,6 +65,14 @@ export const handle: Handle = async ({ event, resolve }) => {
 				: false;
 			if (!isMember) error(404, 'Hotel not found');
 		}
+
+		// A property only serves the modules it runs: a restaurant has no rooms, a hotel may have no dining.
+		const modRouteId = event.route.id ?? '';
+		if (!hotel.modules.rooms && modRouteId === '/[hotel]/management/dashboard') {
+			// The dashboard is the room grid; a restaurant's staff home is Dining.
+			redirect(302, event.url.pathname.replace(/dashboard\/?$/, 'dining'));
+		}
+		if (!routeAllowed(modRouteId, hotel.modules)) error(404, 'Not found');
 
 		event.locals.hotel = hotel;
 		event.locals.isCustomDomain = event.url.hostname === hotel.customDomain;

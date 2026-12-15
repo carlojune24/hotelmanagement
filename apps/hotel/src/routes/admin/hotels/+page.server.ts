@@ -9,6 +9,7 @@ import { seedDefaultRoles } from '$lib/server/auth/roles';
 import { writeAudit } from '$lib/server/audit';
 import { mintRef } from '$lib/server/ids';
 import { slugError } from '$lib/server/tenant';
+import { KIND_MODULES, mergeModulesIntoConfig } from '$lib/modules';
 import { requirePlatformAdmin } from '$lib/server/auth/rbac';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -30,7 +31,8 @@ export const load: PageServerLoad = async () => {
 
 const createSchema = z.object({
 	name: z.string().min(2).max(160),
-	slug: z.string().min(3).max(40)
+	slug: z.string().min(3).max(40),
+	kind: z.enum(['hotel', 'hotel-dining', 'restaurant']).default('hotel-dining')
 });
 
 export const actions: Actions = {
@@ -72,7 +74,13 @@ export const actions: Actions = {
 			const [top] = await db.select({ n: max(hotels.sortOrder) }).from(hotels);
 			const [row] = await db
 				.insert(hotels)
-				.values({ name: parsed.data.name.trim(), slug, orgRef: mintRef('org'), sortOrder: (top?.n ?? 0) + 1 })
+				.values({
+					name: parsed.data.name.trim(),
+					slug,
+					orgRef: mintRef('org'),
+					sortOrder: (top?.n ?? 0) + 1,
+					config: mergeModulesIntoConfig({}, KIND_MODULES[parsed.data.kind])
+				})
 				.returning({ id: hotels.id });
 			newId = row!.id;
 		} catch (e) {
@@ -93,7 +101,7 @@ export const actions: Actions = {
 			action: 'hotel.create',
 			entityType: 'hotel',
 			entityId: newId,
-			after: { slug, name: parsed.data.name }
+			after: { slug, name: parsed.data.name, kind: parsed.data.kind }
 		});
 		redirect(303, `/admin/hotels/${newId}`);
 	}

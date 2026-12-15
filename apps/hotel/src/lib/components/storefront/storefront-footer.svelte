@@ -38,13 +38,20 @@
 	const year = new Date().getFullYear();
 	const hasSocial = $derived(Boolean(facebookUrl || instagramUrl || tiktokUrl));
 	const hasContact = $derived(Boolean(phone || email || address));
+	const rooms = $derived(page.data.modules?.rooms !== false);
+	const dining = $derived(page.data.modules?.dining !== false);
 </script>
 
 <footer class="sf-foot">
 	<div class="sf-wrap">
 		<div class="sf-foot-cta">
-			<h2>Your stay at {hotelName} starts here.</h2>
-			<a href="{base}/dates" class="sf-btn sf-btn--light">Check availability</a>
+			{#if rooms}
+				<h2>Your stay at {hotelName} starts here.</h2>
+				<a href="{base}/dates" class="sf-btn sf-btn--light">Check availability</a>
+			{:else}
+				<h2>A table at {hotelName} is waiting.</h2>
+				<a href="{base || '/'}#menu" class="sf-btn sf-btn--light">See the menu</a>
+			{/if}
 		</div>
 
 		<div class="sf-foot-grid">
@@ -52,8 +59,12 @@
 				<div class="sf-foot-brand">{hotelName}</div>
 				{#if city}<p class="sf-foot-note" style="margin-top: 0.25rem">{city}, Philippines</p>{/if}
 				<p class="sf-foot-note">
-					Booked directly with the hotel — the price you see on review is the price you pay, no
-					third-party markup.
+					{#if rooms}
+						Booked directly with the hotel — the price you see on review is the price you pay, no
+						third-party markup.
+					{:else}
+						Order and reserve directly with the restaurant.
+					{/if}
 				</p>
 			</div>
 
@@ -61,10 +72,10 @@
 				<h3>Explore</h3>
 				<nav aria-label="Footer">
 					<a href="{base || '/'}#about">About</a>
-					<a href="{base || '/'}#rooms">Rooms &amp; Rates</a>
-					{#if showAmenities}<a href="{base || '/'}#amenities">Amenities</a>{/if}
-					{#if showDining}<a href="{base}/dining">Dining</a>{/if}
-					{#if showFunctionHall}<a href="{base}/meetings-events">Meetings &amp; Events</a>{/if}
+					{#if rooms}<a href="{base || '/'}#rooms">Rooms &amp; Rates</a>{/if}
+					{#if rooms && showAmenities}<a href="{base || '/'}#amenities">Amenities</a>{/if}
+					{#if !rooms}<a href="{base || '/'}#menu">Menu</a>{:else if dining && showDining}<a href="{base}/dining">Dining</a>{/if}
+					{#if rooms && showFunctionHall}<a href="{base}/meetings-events">Meetings &amp; Events</a>{/if}
 					<a href="{base || '/'}#gallery">Gallery</a>
 					{#if showReviews}<a href="{base || '/'}#reviews">Reviews</a>{/if}
 				</nav>

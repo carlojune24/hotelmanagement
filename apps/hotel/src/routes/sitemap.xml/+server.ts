@@ -11,9 +11,12 @@ export const GET: RequestHandler = async ({ url }) => {
 	const paths = ['/'];
 	if (hotel?.status === 'published') {
 		paths.push('/contact');
-		for (const t of await listBrowsableRoomTypes(hotel.id)) paths.push(`/rooms/${t.id}`);
-		if ((await listDiningItems(hotel.id)).length) paths.push('/dining');
-		if ((await listFunctionHalls(hotel.id)).length) paths.push('/meetings-events');
+		if (hotel.modules.rooms) {
+			for (const t of await listBrowsableRoomTypes(hotel.id)) paths.push(`/rooms/${t.id}`);
+			if ((await listFunctionHalls(hotel.id)).length) paths.push('/meetings-events');
+		}
+		// A restaurant's menu is its home page; /dining just redirects there.
+		if (hotel.modules.rooms && hotel.modules.dining && (await listDiningItems(hotel.id)).length) paths.push('/dining');
 	}
 	const body = paths.map((p) => `<url><loc>${url.origin}${p}</loc></url>`).join('');
 	return new Response(

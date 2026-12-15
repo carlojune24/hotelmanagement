@@ -14,8 +14,10 @@
 	import CalendarOffIcon from '@lucide/svelte/icons/calendar-off';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
+	import { routeAllowed } from '$lib/modules';
 
 	const base = $derived(`/${page.params.hotel}/management`);
+	const modules = $derived(page.data.hotel?.modules);
 
 	const sections = [
 		{
@@ -103,7 +105,7 @@
 	<h1 class="mb-6 text-xl font-semibold tracking-tight text-ink">Settings</h1>
 
 	<div class="grid gap-3 sm:grid-cols-2">
-		{#each sections as s (s.href)}
+		{#each sections.filter((s) => !modules || routeAllowed(`/[hotel]/management/settings/${s.href}`, modules)) as s (s.href)}
 			<a
 				href="{base}/settings/{s.href}"
 				class="group flex items-start gap-3 rounded-xl border border-border bg-surface p-4 shadow-sm transition hover:border-brand/50"

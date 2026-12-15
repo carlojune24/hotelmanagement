@@ -21,6 +21,7 @@
 	import RoomCard from '$lib/components/storefront/room-card.svelte';
 	import RoomQuickView from '$lib/components/storefront/room-quick-view.svelte';
 	import SplitRoomConfirm from '$lib/components/storefront/split-room-confirm.svelte';
+	import RestaurantHome from './restaurant-home.svelte';
 	import { brandBothWays, brandName, canonicalUrl, homeTitle, hotelJsonLd, spacedName } from '$lib/seo';
 	import { page } from '$app/state';
 	import type { PageData } from './$types';
@@ -29,6 +30,11 @@
 	let { data }: { data: PageData } = $props();
 
 	const cart = getContext<CartStore>('cart');
+
+	// Hotel, hotel + dining, or restaurant (no rooms: the home page leads with the menu).
+	const rooms = $derived(data.modules.rooms);
+	const dining = $derived(data.modules.dining);
+	const canReserveTable = $derived(data.diningItems.some((d) => d.reservationsEnabled));
 
 	// The stay in the booking bar. A searched stay (in the URL) seeds it and re-seeds it on back/forward.
 	let checkIn = $state('');
@@ -47,7 +53,14 @@
 	const slug = $derived(data.hotel.slug);
 	const peso = (centavos: number) =>
 		`₱${(centavos / 100).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
-	const hotelMedia = $derived(Boolean(data.branding.heroVideoUrl || data.branding.heroImageUrl));
+	const venueCover = (venue: { photos: unknown } | null) => {
+		const photos = (venue?.photos as { url: string; tag: string }[] | null) ?? [];
+		return photos.find((p) => p.tag === 'cover')?.url ?? photos[0]?.url ?? null;
+	};
+	// A restaurant with no hero image set falls back to its dining room's cover photo.
+	const heroImage = $derived(data.branding.heroImageUrl ?? (rooms ? null : venueCover(data.diningItems[0] ?? null)));
+	const hotelMedia = $derived(Boolean(data.branding.heroVideoUrl || heroImage));
+	const firstVenue = $derived(data.diningItems[0] ?? null);
 
 	const coverPhoto = (photos: { url: string; tag: string }[] | undefined) =>
 		photos?.find((p) => p.tag === 'cover')?.url ?? photos?.[0]?.url ?? null;
@@ -218,10 +231,7 @@
 	});
 	const aboutPhoto = $derived(data.branding.galleryImages?.[0] ?? data.branding.heroImageUrl ?? null);
 	const diningFeature = $derived(data.diningItems[0] ?? null);
-	const diningCover = $derived.by(() => {
-		const photos = (diningFeature?.photos as { url: string; tag: string }[] | null) ?? [];
-		return photos.find((p) => p.tag === 'cover')?.url ?? photos[0]?.url ?? null;
-	});
+	const diningCover = $derived(venueCover(diningFeature));
 
 	// ---- Function Hall reservation form — one state slot per hall. Hourly math never happens here:
 	// every quote is a real server round-trip to `/hall-quote`.
@@ -311,7 +321,7 @@
 	const brand = $derived(brandName(data.hotel.name, data.hotel.city));
 	// Lead with the name people search for, then the hotel's own line.
 	const description = $derived(
-		`${brandBothWays(data.hotel.name, data.hotel.city)} — official website. ${data.branding.tagline ?? data.branding.heroSubtitle ?? 'Book direct for the best rates.'}`
+		`${brandBothWays(data.hotel.name, data.hotel.city)} — official website. ${data.branding.tagline ?? data.branding.heroSubtitle ?? (rooms ? 'Book direct for the best rates.' : 'See the menu, order online or reserve a table.')}`
 	);
 	const pageTitle = $derived(homeTitle(data.hotel.name, data.hotel.city));
 	const homeUrl = $derived(
@@ -322,6 +332,7 @@
 	);
 	const jsonLd = $derived(
 		hotelJsonLd({
+			type: rooms ? 'Hotel' : 'Restaurant',
 			name: brand,
 			alternateName: spacedName(brand) ?? undefined,
 			url: homeUrl,
@@ -369,14 +380,14 @@
 					<!-- svelte-ignore a11y_media_has_caption -->
 					<video
 						src={data.branding.heroVideoUrl}
-						poster={data.branding.heroImageUrl ?? undefined}
+						poster={heroImage ?? undefined}
 						autoplay
 						muted
 						loop
 						playsinline
 					></video>
-				{:else if data.branding.heroImageUrl}
-					<img src={data.branding.heroImageUrl} alt="" onerror={hidePhoto} />
+				{:else if heroImage}
+					<img src={heroImage} alt="" onerror={hidePhoto} />
 				{/if}
 			</div>
 			<div class="sf-hero-scrim"></div>
@@ -392,11 +403,30 @@
 
 		<div class="sf-wrap sf-hero-content">
 			<h1>{data.hotel.name}</h1>
-			{#if data.branding.tagline}<p class="sf-hero-tag">{data.branding.tagline}</p>{/if}
+			{#if data.branding.tagline}
+				<p class="sf-hero-tag">{data.branding.tagline}</p>
+			{:else if !rooms && (firstVenue?.category || firstVenue?.tagline)}
+				<p class="sf-hero-tag">{firstVenue?.category ?? firstVenue?.tagline}</p>
+			{/if}
 			{#if data.branding.heroSubtitle}<p class="sf-hero-tag" style="margin-top: 0.75rem; font-size: 1rem">{data.branding.heroSubtitle}</p>{/if}
-			{#if startingPrice != null}
+			{#if !rooms}
+				{#if firstVenue?.operatingHours}
+					<p class="sf-hero-from">Open <b>{firstVenue.operatingHours}</b></p>
+				{/if}
+				<!-- The hero is always dark (photo scrim or night weave): secondary buttons are light, never outline. -->
+				<div class="sf-feature-actions sf-hero-actions">
+					{#if data.orderableVenueIds.length > 0}
+						<a href="{base}/dining/order" class="sf-btn sf-btn--hero">Order online <ArrowRightIcon class="size-5" aria-hidden="true" /></a>
+						{#if canReserveTable}<a href="{base}/dining/reserve" class="sf-btn sf-btn--light">Reserve a table</a>{/if}
+					{:else if canReserveTable}
+						<a href="{base}/dining/reserve" class="sf-btn sf-btn--hero">Reserve a table <ArrowRightIcon class="size-5" aria-hidden="true" /></a>
+					{/if}
+					<a href="#menu" class="sf-btn {data.orderableVenueIds.length > 0 || canReserveTable ? 'sf-btn--light' : 'sf-btn--hero'}">See the menu</a>
+				</div>
+			{:else if startingPrice != null}
 				<p class="sf-hero-from">Rooms from <b>{peso(startingPrice)}</b> / night</p>
 			{/if}
+			{#if rooms}
 			<a href="#search" class="sf-btn sf-btn--hero" class:is-morphed={heroMorphed} onclick={startBooking}>
 				{#key heroMorphed}
 					<span class="sf-hero-label" aria-live="polite">{heroMorphed ? 'Pick your dates' : 'Book your stay'}</span>
@@ -407,8 +437,10 @@
 					<ArrowRightIcon class="size-5" aria-hidden="true" />
 				{/if}
 			</a>
+			{/if}
 		</div>
 
+		{#if rooms}
 		<div id="search" class="sf-wrap sf-hero-bar-slot">
 			<BookingBar
 				hotelSlug={slug}
@@ -420,6 +452,7 @@
 				bind:children
 			/>
 		</div>
+		{/if}
 	</section>
 
 	<!-- ============================ About ============================ -->
@@ -439,7 +472,7 @@
 					{/each}
 					{#if data.hotel.city}<p class="sf-about-place">{data.hotel.city}, Philippines</p>{/if}
 					<div class="sf-feature-actions">
-						<a href="#rooms" class="sf-btn">See rooms &amp; rates</a>
+						{#if rooms}<a href="#rooms" class="sf-btn">See rooms &amp; rates</a>{:else}<a href="#menu" class="sf-btn">See the menu</a>{/if}
 						<a href="{base}/contact" class="sf-link">Find us <ArrowRightIcon class="size-4" aria-hidden="true" /></a>
 					</div>
 				</div>
@@ -451,6 +484,7 @@
 	{/if}
 
 	<!-- ============================ Rooms ============================ -->
+	{#if rooms}
 	<section id="rooms" class="sf-section" class:sf-section--tint={Boolean(data.branding.about || data.hotel.city)}>
 		<div class="sf-wrap">
 			<div class="sf-head">
@@ -510,8 +544,10 @@
 		</div>
 	</section>
 
+	{/if}
+
 	<!-- ============================ Amenities ============================ -->
-	{#if amenityGroups.length > 0}
+	{#if rooms && amenityGroups.length > 0}
 		<section id="amenities" class="sf-section sf-section--night">
 			<div class="sf-wrap sf-amen">
 				<div>
@@ -543,8 +579,13 @@
 		</section>
 	{/if}
 
+	<!-- ============================ Restaurant home: dishes, menu, visit ============================ -->
+	{#if !rooms}
+		<RestaurantHome {data} {base} />
+	{/if}
+
 	<!-- ============================ Dining ============================ -->
-	{#if diningFeature}
+	{#if rooms && dining && diningFeature}
 		<section id="dining" class="sf-section">
 			<div class="sf-wrap sf-feature">
 				<div class="sf-feature-media">
@@ -571,7 +612,7 @@
 	{/if}
 
 	<!-- ============================ Function hall ============================ -->
-	{#if data.functionHalls.length > 0}
+	{#if rooms && data.functionHalls.length > 0}
 		<section id="function-hall" class="sf-section sf-section--tint">
 			<div class="sf-wrap">
 				<div class="sf-head">

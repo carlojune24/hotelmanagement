@@ -2409,6 +2409,76 @@ button.storefront-menu-photo:focus-visible {
 	outline: 2px solid var(--hotel-accent);
 	outline-offset: 2px;
 }
+/* Menu search + categories on the order page: categories wrap on desktop (nothing to drag) and
+   become one swipeable row on phones, where wrapping 20+ of them would fill the screen. */
+.order-search {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	max-width: 26rem;
+	height: 2.75rem;
+	margin-bottom: 0.875rem;
+	padding-inline: 0.875rem;
+	color: var(--ledger-ink-muted);
+	border: 1px solid var(--ledger-rule);
+	border-radius: 2px;
+	background: var(--ledger-paper);
+}
+.order-search:focus-within {
+	border-color: var(--hotel-accent);
+}
+.order-search input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	font: inherit;
+	font-size: 1rem;
+	color: var(--ledger-ink);
+	background: none;
+	border: 0;
+	outline: none;
+}
+.order-search input::-webkit-search-cancel-button {
+	display: none;
+}
+.order-search button {
+	display: grid;
+	place-items: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	color: var(--ledger-ink-muted);
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+.order-cats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+@media (max-width: 47.99rem) {
+	.order-cats {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+		margin-inline: calc(-1 * var(--sf-gutter, 1.25rem));
+		padding-inline: var(--sf-gutter, 1.25rem);
+	}
+	.order-cats .order-chip {
+		flex: none;
+	}
+}
+.order-chip-n {
+	margin-left: 0.25rem;
+	font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+	font-size: 0.75rem;
+	opacity: 0.65;
+}
+.order-match {
+	margin-top: 1rem;
+	font-size: 0.9375rem;
+	color: var(--ledger-ink-muted);
+}
 .order-dish {
 	border-bottom: 1px solid var(--ledger-rule);
 }

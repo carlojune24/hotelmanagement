@@ -122,7 +122,9 @@
 									{#each current.amenities as a (a)}<li>{a}</li>{/each}
 								</ul>
 							{/if}
-							{#if current.roomTypes > 0 || current.fromCentavos !== null}
+							{#if current.restaurant}
+								<p class="facts">Restaurant{#each current.restaurant.categories as c (c)} · {c}{/each}</p>
+							{:else if current.roomTypes > 0 || current.fromCentavos !== null}
 								<p class="facts">
 									{#if current.roomTypes > 0}{current.roomTypes} room {current.roomTypes === 1 ? 'type' : 'types'}{/if}
 									{#if current.roomTypes > 0 && current.fromCentavos !== null} · {/if}
@@ -137,7 +139,13 @@
 								</p>
 							{/if}
 							<div class="cta">
-								<a href="/{current.slug}" class="book">Book Now <ArrowRightIcon class="size-4" /></a>
+								{#if current.restaurant?.orderable}
+									<a href="/{current.slug}/dining/order" class="book">Order online <ArrowRightIcon class="size-4" /></a>
+								{:else if current.restaurant}
+									<a href="/{current.slug}#menu" class="book">See the menu <ArrowRightIcon class="size-4" /></a>
+								{:else}
+									<a href="/{current.slug}" class="book">Book Now <ArrowRightIcon class="size-4" /></a>
+								{/if}
 								<a href="/{current.slug}/management/login" class="book-outline">Manage</a>
 							</div>
 						</div>

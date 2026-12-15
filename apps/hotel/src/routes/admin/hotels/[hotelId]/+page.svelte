@@ -6,6 +6,7 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import * as Table from '$lib/components/ui/table/index.js';
 	import { Separator } from '$lib/components/ui/separator/index.js';
+	import { KIND_LABELS, type PropertyKind } from '$lib/modules';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -96,6 +97,31 @@
 				</div>
 				<Button type="submit" variant="outline">Update slug</Button>
 			</form>
+
+			<Separator class="my-4" />
+			<h2 class="text-sm font-semibold uppercase tracking-wide text-ink-muted">Type</h2>
+			<p class="mt-1 text-xs text-ink-muted">
+				Switches which pages guests and staff see. Nothing is deleted: switching back brings them back.
+			</p>
+			<div class="mt-2 flex flex-wrap gap-2">
+				{#each Object.entries(KIND_LABELS) as [value, label] (value)}
+					<form method="POST" action="?/setKind" use:enhance>
+						<input type="hidden" name="kind" {value} />
+						<Button variant="outline" type="submit" disabled={data.kind === (value as PropertyKind)}>{label}</Button>
+					</form>
+				{/each}
+			</div>
+			{#if form && 'confirmKind' in form && form.confirmKind}
+				<form method="POST" action="?/setKind" use:enhance class="mt-3 rounded-md border border-border p-3 text-sm">
+					<p>
+						{form.error} Pending, confirmed and checked-in stays disappear from staff and guests. They stay
+						in the database and come back if you switch back.
+					</p>
+					<input type="hidden" name="kind" value={form.confirmKind} />
+					<input type="hidden" name="confirm" value="yes" />
+					<Button type="submit" variant="destructive" class="mt-2">Switch anyway</Button>
+				</form>
+			{/if}
 
 			<Separator class="my-4" />
 			<h2 class="text-sm font-semibold uppercase tracking-wide text-ink-muted">Status</h2>

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import type { Snippet } from 'svelte';
+	import { routeAllowed } from '$lib/modules';
 	import type { LayoutData } from './$types';
 
 	let { data, children }: { data: LayoutData; children: Snippet } = $props();
@@ -32,7 +33,11 @@
 			{ seg: '/paymongo', label: 'PayMongo' },
 			{ seg: '/reconciliation', label: 'Reconciliation' },
 			{ seg: '/settings', label: 'Settings', show: data.finance.canFinance && data.finance.canAdmin }
-		] as Tab[]).filter((t) => (t.show === undefined ? data.finance.canFinance : t.show))
+		] as Tab[]).filter(
+			(t) =>
+				(t.show === undefined ? data.finance.canFinance : t.show) &&
+				(t.href || !page.data.hotel?.modules || routeAllowed(`/[hotel]/management/finance${t.seg}`, page.data.hotel.modules))
+		)
 	);
 
 	const active = (seg: string) => {

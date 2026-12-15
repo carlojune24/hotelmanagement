@@ -54,6 +54,8 @@ export function roomJsonLd(r: { name: string; description: string; image: string
 
 /** schema.org Hotel, serialised safely for an inline `<script>` (no `<` that could close it). */
 export function hotelJsonLd(h: {
+	/** schema.org type: a dining-only property is a Restaurant. */
+	type?: 'Hotel' | 'Restaurant';
 	name: string;
 	alternateName?: string;
 	url: string;
@@ -68,7 +70,7 @@ export function hotelJsonLd(h: {
 }): string {
 	const ld = {
 		'@context': 'https://schema.org',
-		'@type': 'Hotel',
+		'@type': h.type ?? 'Hotel',
 		name: h.name,
 		...(h.alternateName && { alternateName: h.alternateName }),
 		url: h.url,

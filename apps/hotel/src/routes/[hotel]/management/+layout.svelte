@@ -36,6 +36,7 @@
 	import PackageIcon from '@lucide/svelte/icons/package';
 	import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
 	import TicketPercentIcon from '@lucide/svelte/icons/ticket-percent';
+	import { routeAllowed } from '$lib/modules';
 
 	let { data, children }: { data: LayoutData; children: import('svelte').Snippet } = $props();
 
@@ -76,12 +77,20 @@
 	// One number for the Dining item: everything the Dining tabs would flag, added up.
 	const diningBadge = $derived(data.badges.orders + data.badges.reservations + data.badges.floor);
 
+	const modules = $derived(data.hotel?.modules);
+
 	const kitchenOnly = $derived(!isAdmin && !!role && isKitchenOnly(role.capabilities));
 	const diningOnly = $derived(!isAdmin && !!role && isDiningOnly(role.capabilities));
 
 	const items = $derived(
 		[
-			{ seg: 'dashboard', label: 'Dashboard', icon: LayoutDashboardIcon, show: !kitchenOnly && !diningOnly },
+			{
+				seg: 'dashboard',
+				label: 'Dashboard',
+				icon: LayoutDashboardIcon,
+				// The dashboard is the room grid: a restaurant (no rooms) is sent to Dining instead.
+				show: !kitchenOnly && !diningOnly && modules?.rooms !== false
+			},
 			{
 				seg: 'front-desk',
 				label: 'Front desk',
@@ -160,7 +169,7 @@
 				icon: SettingsIcon,
 				show: can('hotel:admin') || isAdmin
 			}
-		].filter((i) => i.show)
+		].filter((i) => i.show && (!modules || routeAllowed(`/[hotel]/management/${i.seg}`, modules)))
 	);
 
 	const active = (seg: string) => {

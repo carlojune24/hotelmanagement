@@ -67,12 +67,25 @@
 	const path = $derived(page.url.pathname);
 	const current = (href: string) => (path === href || path.startsWith(`${href}/`) ? 'page' : undefined);
 
+	// A restaurant (no rooms) leads with its menu; a hotel with dining off never links to it.
+	const rooms = $derived(page.data.modules?.rooms !== false);
+	const dining = $derived(page.data.modules?.dining !== false);
+	const cta = $derived.by(() => {
+		if (rooms) return { href: `${base}/dates`, label: 'Book now', tail: '' };
+		if (page.data.orderableVenueIds?.length) return { href: `${base}/dining/order`, label: 'Order', tail: ' online' };
+		if (page.data.diningItems?.some((d: { reservationsEnabled: boolean }) => d.reservationsEnabled))
+			return { href: `${base}/dining/reserve`, label: 'Reserve', tail: ' a table' };
+		return { href: `${base || '/'}#menu`, label: 'Menu', tail: '' };
+	});
+
 	const links = $derived([
 		{ href: `${base || '/'}#about`, label: 'About', show: true },
-		{ href: `${base || '/'}#rooms`, label: 'Rooms', show: true },
-		{ href: `${base || '/'}#amenities`, label: 'Amenities', show: showAmenities },
-		{ href: `${base}/dining`, label: 'Dining', show: showDining, page: true },
-		{ href: `${base}/meetings-events`, label: 'Events', show: showFunctionHall, page: true },
+		{ href: `${base || '/'}#rooms`, label: 'Rooms', show: rooms },
+		{ href: `${base || '/'}#amenities`, label: 'Amenities', show: rooms && showAmenities },
+		rooms
+			? { href: `${base}/dining`, label: 'Dining', show: dining && showDining, page: true }
+			: { href: `${base || '/'}#menu`, label: 'Menu', show: true },
+		{ href: `${base}/meetings-events`, label: 'Events', show: rooms && showFunctionHall, page: true },
 		{ href: `${base || '/'}#gallery`, label: 'Gallery', show: true },
 		{ href: `${base || '/'}#reviews`, label: 'Reviews', show: showReviews },
 		{ href: `${base}/contact`, label: 'Contact', show: true, page: true }
@@ -104,7 +117,7 @@
 				<SunIcon class="sf-mode-sun size-5" aria-hidden="true" />
 				<MoonIcon class="sf-mode-moon size-5" aria-hidden="true" />
 			</button>
-			<a href="{base}/dates" class="sf-btn sf-btn--cta">Book now</a>
+			<a href={cta.href} class="sf-btn sf-btn--cta"><span>{cta.label}<span class="hidden sm:inline">{cta.tail}</span></span></a>
 			<button
 				type="button"
 				class="sf-nav-menu-btn"
@@ -132,7 +145,7 @@
 			{#each links.filter((l) => l.show) as l (l.href)}
 				<a href={l.href} class="sf-nav-mobile-link" onclick={() => (menuOpen = false)}>{l.label}</a>
 			{/each}
-			<a href="{base}/dates" class="sf-btn mt-6" onclick={() => (menuOpen = false)}>Book now</a>
+			<a href={cta.href} class="sf-btn mt-6" onclick={() => (menuOpen = false)}>{cta.label}{cta.tail}</a>
 			<button type="button" class="sf-btn sf-btn--outline mt-3" onclick={() => sfTheme.toggle()}>
 				<SunIcon class="sf-mode-sun size-4" aria-hidden="true" />
 				<MoonIcon class="sf-mode-moon size-4" aria-hidden="true" />

@@ -382,6 +382,7 @@
 								{m.replace(/_/g, ' ')}
 							</button>
 						{/each}
+						{#if page.data.hotel?.modules?.rooms !== false}
 						<button
 							type="button"
 							onclick={() => {
@@ -394,6 +395,7 @@
 						>
 							Room
 						</button>
+						{/if}
 					</div>
 				</div>
 

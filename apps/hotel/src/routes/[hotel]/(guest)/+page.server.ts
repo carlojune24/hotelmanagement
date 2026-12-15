@@ -23,7 +23,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const checkOut = url.searchParams.get('checkOut') ?? '';
 	const adults = Math.min(10, Math.max(1, Number(url.searchParams.get('adults') ?? 2) || 2));
 	const children = Math.min(10, Math.max(0, Number(url.searchParams.get('children') ?? 0) || 0));
+	// A restaurant has no rooms: skip the year of availability queries and render the menu-first home.
+	const rooms = locals.hotel!.modules.rooms;
 	const validStay =
+		rooms &&
 		ISO_DATE.test(checkIn) &&
 		ISO_DATE.test(checkOut) &&
 		checkIn >= today &&
@@ -31,8 +34,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		nightsBetween(checkIn, checkOut) <= MAX_NIGHTS;
 
 	const [browsableRoomTypes, availability, results] = await Promise.all([
-		listBrowsableRoomTypes(hotelId),
-		getStorefrontAvailability(hotelId, today, CALENDAR_DAYS),
+		rooms ? listBrowsableRoomTypes(hotelId) : Promise.resolve([]),
+		rooms
+			? getStorefrontAvailability(hotelId, today, CALENDAR_DAYS)
+			: Promise.resolve<Awaited<ReturnType<typeof getStorefrontAvailability>>>({ days: [], daysByRoomType: {}, stockByRoomType: {} }),
 		validStay
 			? searchAvailability({ hotelId, checkIn, checkOut, occupancy: adults + children, accessibleOnly: false })
 			: Promise.resolve(null)

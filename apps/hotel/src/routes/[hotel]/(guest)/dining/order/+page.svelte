@@ -13,6 +13,7 @@ import { tick, untrack } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import XIcon from '@lucide/svelte/icons/x';
+	import SearchIcon from '@lucide/svelte/icons/search';
 	import ShoppingBagIcon from '@lucide/svelte/icons/shopping-bag';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import { checkAddonSelection, linePrices, menuPriceLabel, priceLine, sumLines } from '$lib/dining-orders';
@@ -41,14 +42,30 @@ import { tick, untrack } from 'svelte';
 	type Group = PageData['menu']['groups'][number];
 
 	// ---- menu and cart ------------------------------------------------------------
-	let category = $state('all');
+	// One category at a time (a big menu fully open is an endless page), plus a search across all of it.
+	let picked = $state<string | null>(null);
+	let menuQuery = $state('');
 	const catName = (id: string | null) => data.menu.categories.find((c) => c.id === id)?.name ?? '';
-	const sections = $derived.by(() => {
+	const allSections = $derived.by(() => {
 		const out = data.menu.categories.map((c) => ({ id: c.id, name: c.name, items: data.menu.items.filter((i) => i.categoryId === c.id) }));
 		const loose = data.menu.items.filter((i) => !data.menu.categories.some((c) => c.id === i.categoryId));
 		if (loose.length) out.push({ id: 'other', name: out.length ? 'Also' : '', items: loose });
-		return out.filter((s) => s.items.length > 0 && (category === 'all' || s.id === category));
+		return out.filter((s) => s.items.length > 0);
 	});
+	const category = $derived(picked ?? allSections[0]?.id ?? 'all');
+	const mq = $derived(menuQuery.trim().toLowerCase());
+	const sections = $derived(
+		mq
+			? allSections
+					.map((s) => ({ ...s, items: s.items.filter((i) => `${i.name} ${i.description ?? ''}`.toLowerCase().includes(mq)) }))
+					.filter((s) => s.items.length > 0)
+			: allSections.filter((s) => category === 'all' || s.id === category)
+	);
+	const matchCount = $derived(mq ? sections.reduce((n, s) => n + s.items.length, 0) : 0);
+	function pickCategory(id: string) {
+		picked = id;
+		menuQuery = '';
+	}
 	const groupsFor = (item: Item): Group[] => data.menu.groups.filter((g) => item.addonGroupIds.includes(g.id));
 
 	interface CartLine {
@@ -295,6 +312,7 @@ import { tick, untrack } from 'svelte';
 		const dishId = page.url.searchParams.get('dish');
 		if (dishId) {
 			const item = data.menu.items.find((i) => i.id === dishId);
+			if (item) picked = allSections.find((s) => s.items.some((i) => i.id === item.id))?.id ?? null;
 			if (item?.isAvailable && !cart.some((l) => l.item.id === item.id)) {
 				startItem(item);
 				if (editing) void tick().then(() => document.getElementById(`dish-${item.id}`)?.scrollIntoView({ block: 'center' }));
@@ -365,8 +383,8 @@ import { tick, untrack } from 'svelte';
 
 <section class="storefront-section">
 	<div class="mx-auto max-w-5xl">
-		<a href={isPre ? `${base}/dining/reserve/${data.reservation!.code}?t=${data.reservation!.token}` : `${base}/dining`} class="storefront-step-back">
-			← {isPre ? 'Back to your reservation' : 'Back to dining'}
+		<a href={isPre ? `${base}/dining/reserve/${data.reservation!.code}?t=${data.reservation!.token}` : page.data.modules?.rooms === false ? `${base || '/'}#menu` : `${base}/dining`} class="storefront-step-back">
+			← {isPre ? 'Back to your reservation' : page.data.modules?.rooms === false ? 'Back to menu' : 'Back to dining'}
 		</a>
 		<h1 class="storefront-section-title ink-heading ledger-display mt-3 text-3xl sm:text-4xl">{heading}</h1>
 		<p class="storefront-section-lede text-[0.9375rem] leading-relaxed">{lede}</p>
@@ -382,7 +400,8 @@ import { tick, untrack } from 'svelte';
 
 		<nav id="order-steps" class="mt-8" aria-label="Order steps">
 <p class="ledger-step lg:hidden" aria-live="polite">STEP {stepIndex + 1} OF {STEPS.length} — {STEPS[stepIndex]!.label.toUpperCase()}</p>
-<ol class="ledger-stepper-horizontal hidden lg:flex">
+<!-- wrapper hides it on phones: the theme's display:flex on the list outranks `hidden` -->
+<div class="hidden lg:block"><ol class="ledger-stepper-horizontal">
 {#each STEPS as s, i (s.n)}
 <li class="ledger-stepper-node {i === stepIndex ? "is-active" : ""} {i < stepIndex ? "is-done" : ""}" aria-current={i === stepIndex ? "step" : undefined}>
 {#if i < stepIndex}
@@ -396,7 +415,7 @@ import { tick, untrack } from 'svelte';
 {/if}
 </li>
 {/each}
-</ol>
+</ol></div>
 </nav>
 
 {#if closedToday}
@@ -407,16 +426,32 @@ Online ordering is closed for today.
 {/if}
 
 <div class="mt-8 grid gap-10 lg:grid-cols-[1fr_21rem]">
-			<!-- The current step -->
-<div>
+			<!-- The current step (min-w-0: the swipeable category row must not widen the column) -->
+<div class="min-w-0">
 {#if step === 1}
-				{#if data.menu.categories.length > 1}
-					<div class="flex flex-wrap gap-2" role="tablist" aria-label="Menu sections">
-						<button type="button" role="tab" aria-selected={category === 'all'} class="order-chip" class:is-on={category === 'all'} onclick={() => (category = 'all')}>All</button>
-						{#each data.menu.categories as c (c.id)}
-							<button type="button" role="tab" aria-selected={category === c.id} class="order-chip" class:is-on={category === c.id} onclick={() => (category = c.id)}>{c.name}</button>
+				<label class="order-search">
+					<SearchIcon class="size-4" aria-hidden="true" />
+					<span class="sr-only">Search the menu</span>
+					<input type="search" bind:value={menuQuery} placeholder="Search the menu" autocomplete="off" />
+					{#if menuQuery}
+						<button type="button" onclick={() => (menuQuery = '')} aria-label="Clear search"><XIcon class="size-4" aria-hidden="true" /></button>
+					{/if}
+				</label>
+				{#if allSections.length > 1}
+					<!-- Wraps on desktop (nothing to drag); one swipeable row on phones. -->
+					<div class="order-cats" role="tablist" aria-label="Menu sections">
+						{#each allSections as c (c.id)}
+							<button type="button" role="tab" aria-selected={!mq && category === c.id} class="order-chip" class:is-on={!mq && category === c.id} onclick={() => pickCategory(c.id)}>
+								{c.name || 'Menu'} <span class="order-chip-n">{c.items.length}</span>
+							</button>
 						{/each}
+						<button type="button" role="tab" aria-selected={!mq && category === 'all'} class="order-chip" class:is-on={!mq && category === 'all'} onclick={() => pickCategory('all')}>All</button>
 					</div>
+				{/if}
+				{#if mq}
+					<p class="order-match" aria-live="polite">
+						{#if matchCount}{matchCount} {matchCount === 1 ? 'dish matches' : 'dishes match'} “{menuQuery.trim()}”{:else}No dish matches “{menuQuery.trim()}”. <button type="button" class="underline" onclick={() => (menuQuery = '')}>Clear search</button>{/if}
+					</p>
 				{/if}
 
 				{#each sections as section (section.id)}

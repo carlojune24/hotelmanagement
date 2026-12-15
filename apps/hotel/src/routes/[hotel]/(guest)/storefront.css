@@ -536,6 +536,14 @@ html:has(.woven-ledger) {
 	font-weight: 500;
 	color: #fff;
 }
+/* Restaurant hero: the primary and the light "See the menu" sit on one line at one height. */
+.woven-ledger .sf-hero-actions {
+	align-items: center;
+}
+.woven-ledger .sf-hero-actions .sf-btn {
+	margin-top: 0;
+	min-height: 3.5rem;
+}
 .woven-ledger .sf-hero-photos {
 	position: absolute;
 	top: calc(var(--sf-nav-h) + 1.25rem);

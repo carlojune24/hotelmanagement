@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db/index';
 import { hotels, memberships, roles, rolePermissions } from '$lib/server/db/schema/index';
 import type { MembershipRole, ResolvedRole } from '$lib/authz';
+import { parseModules, type Modules } from '$lib/modules';
 
 export type { MembershipRole, ResolvedRole };
 export { RESERVED_PREFIXES, isValidSlug, slugError } from '$lib/slug';
@@ -24,6 +25,8 @@ export interface HotelContext {
 	groupId: string | null;
 	/** Free-form per-hotel config (branding, policies, defaults) — see `$lib/server/branding.ts` for the branding shape. */
 	config: unknown;
+	/** Rooms and/or dining — parsed once from `config.modules`, see `$lib/modules`. */
+	modules: Modules;
 }
 
 /** Load a hotel by slug for request-time tenant resolution. Excludes soft-deleted. */
@@ -50,7 +53,7 @@ export async function loadHotelBySlug(slug: string): Promise<HotelContext | null
 		.from(hotels)
 		.where(and(eq(hotels.slug, slug), isNull(hotels.deletedAt)))
 		.then((r) => r.at(0));
-	return row ?? null;
+	return row ? { ...row, modules: parseModules(row.config) } : null;
 }
 
 /** Lean lookup for `hooks.server.ts`'s `reroute` hook — just the slug, not the full tenant
