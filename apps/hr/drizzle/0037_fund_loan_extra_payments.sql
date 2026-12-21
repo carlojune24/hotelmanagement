@@ -1,0 +1,1 @@
+ALTER TABLE "employee_loan_payments" ADD COLUMN "stops_interest" boolean DEFAULT false NOT NULL;

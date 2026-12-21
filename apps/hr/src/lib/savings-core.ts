@@ -68,20 +68,63 @@ export const amountLent = (l: FundLoanFigures) => l.principalCentavos - l.intere
 export const fundSchedule = (l: FundLoanFigures) =>
 	repaymentSchedule(amountLent(l), l.interestRateBps ?? 0, l.amortizationCentavos) ?? [];
 
-/** Interest inside the first `paid` centavos of the schedule. Interest of later months is not earned yet. */
-export function interestEarned(l: FundLoanFigures, paid: number): number {
-	let left = paid;
-	let earned = 0;
-	for (const row of fundSchedule(l)) {
-		if (left <= 0) break;
-		earned += Math.min(left, row.interest);
-		left -= row.payment;
-	}
-	return Math.min(earned, l.interestCentavos);
+export interface FundPayment {
+	amount: number;
+	/**
+	 * 'payroll' follows the schedule. 'direct' finishes the current month's payment and the rest comes off the loan, so
+	 * it carries one month's interest at most. 'final' (a payoff, or settling a leaver) stops interest from then on.
+	 */
+	kind: 'payroll' | 'direct' | 'final';
 }
 
-/** What clears the loan today: principal still out, without interest that has not been earned. */
-export const payoffAmount = (l: FundLoanFigures, paid: number) => Math.max(0, amountLent(l) - (paid - interestEarned(l, paid)));
+export interface FundLoanState {
+	/** Interest received so far. */
+	earned: number;
+	/** Principal still out: what clears the loan today. */
+	owed: number;
+	/** Everything the borrower pays if the rest is paid on schedule. */
+	total: number;
+}
+
+/** Replays a loan's payments in order. */
+export function replayLoan(l: FundLoanFigures, payments: FundPayment[]): FundLoanState {
+	const lent = amountLent(l);
+	const monthly = (balance: number) => Math.round((balance * (l.interestRateBps ?? 0)) / 10_000);
+	let owed = lent;
+	let paid = 0;
+	/** What is left of the current month's payment, and of the interest inside it. */
+	let due = l.amortizationCentavos;
+	let interest = monthly(owed);
+	const take = (amount: number, kind: FundPayment['kind']) => {
+		paid += amount;
+		if (kind === 'final') interest = due = 0;
+		let left = amount;
+		while (left > 0 && owed > 0) {
+			const stopped = due === 0;
+			const now = Math.min(left, owed + interest, stopped ? Infinity : due);
+			const toInterest = Math.min(now, interest);
+			interest -= toInterest;
+			owed -= now - toInterest;
+			left -= now;
+			if (stopped) continue;
+			due -= now;
+			if (due > 0) continue;
+			if (kind === 'direct') {
+				const extra = Math.min(left, owed);
+				owed -= extra;
+				left -= extra;
+			}
+			due = l.amortizationCentavos;
+			interest = monthly(owed);
+		}
+	};
+	for (const p of payments) take(p.amount, p.kind);
+	// Whatever did not come off the principal was interest.
+	const earned = paid - (lent - owed);
+	const state = { earned, owed };
+	while (owed > 0) take(owed + interest, 'payroll');
+	return { ...state, total: Math.max(paid, lent) };
+}
 
 export interface BorrowLimit {
 	limit: number;

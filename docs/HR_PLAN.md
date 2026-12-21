@@ -281,11 +281,12 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      that day's rate; contributions use the rate on the cutoff's last day. A change of *pay basis* inside a cutoff
      starts with the next cutoff. Locked payslips never change; the payslip print states the split. Future-dated
      raises are kept and take effect on their date.
-   - **Savings Fund (approved 2026-12-21; all four phases built, migrations `0033`–`0036`).** Members save through payroll up to a target and can
+   - **Savings Fund (approved 2026-12-21; all four phases built, migrations `0033`–`0037`).** Members save through payroll up to a target and can
      borrow from the fund. Fund rules are Main HR's under **Settings**; starting values: interest 1% a month, target
      ₱50,000, maximum loan ₱50,000, loan multiple 3× savings, maximum term 24 months. The monthly contribution is per member.
      - **Interest** is on the remaining balance. The rate is copied onto the loan at release, so a change affects new
        loans only. A skipped or short month adds no interest; paying off early drops interest not yet earned.
+       An extra direct payment carries at most one month's interest; the rest comes off the loan (`replayLoan`).
      - **Loan limit:** the lowest of multiple × own savings, the maximum loan, and the fund's available cash. One open
        fund loan per member.
      - **Payroll:** savings and loan payment are separate payslip lines. The loan payment is the higher of the monthly

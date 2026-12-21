@@ -888,6 +888,8 @@ export const employeeLoanPayments = pgTable(
 		voidedAt: timestamp('voided_at', { withTimezone: true }),
 		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 		voidReason: text('void_reason'),
+		/** Savings-fund loans only: a payoff, or settling a leaver. Interest stops here. */
+		stopsInterest: boolean('stops_interest').notNull().default(false),
 		/** Set when the money was taken from the employee's final pay on a separation. */
 		separationId: uuid('separation_id').references(() => separations.id, { onDelete: 'restrict' })
 	},

@@ -137,7 +137,7 @@
 				[`Loans from the fund`, `Open a member and enter the amount. They can borrow the lowest of: a multiple of their own savings, the largest loan allowed, and the cash the fund has. One open loan at a time.`],
 				[`Interest`, `Charged each month on what is still owed, at the rate in Settings on the day it was released. Changing the rate later does not touch loans already released. A skipped or short month adds no extra interest.`],
 				[`Loan payment`, `The same as their monthly savings, or more when that would take longer than the longest term. It is deducted after all other loans and before savings.`],
-				[`Paying off early`, `Record payoff on the Savings page takes only what is owed today, so interest for the months ahead is dropped. Smaller extra payments are recorded on the Loans page.`],
+				[`Paying off early`, `Record payoff on the Savings page takes only what is owed today, so interest for the months ahead is dropped. Smaller extra payments are recorded on the Loans page: each one is charged at most one month's interest, and the rest comes off the loan.`],
 				[`Total fund`, `Members' savings + earnings not yet shared, which always equals cash to lend + what is lent out. Compare the cash with the bank account.`],
 				[`Estimated earnings`, `The interest received in a year less expenses, split by each member's month-end savings added up over that year. An estimate until the year is shared.`],
 				[`Yearly sharing`, `Once a year is over, lock its payrolls, open Savings → Yearly sharing, check the shares, then share it. The money leaves the fund and is not added to savings. Print the register for members to sign.`],

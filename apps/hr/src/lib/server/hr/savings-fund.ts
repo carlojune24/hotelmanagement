@@ -22,15 +22,14 @@ import {
 } from '$lib/server/db/schema/index';
 import {
 	FUND_KIND,
-	amountLent,
 	borrowLimit,
-	interestEarned,
+	replayLoan,
 	loanTerms,
 	monthsAfter,
 	sharePool,
 	type BorrowLimit
 } from '$lib/savings-core';
-import { addPayment, listLoanTypes, listLoans, scheduleStatus, skipMonthsByLoan, voidPayment, type LoanRow } from './loans';
+import { addPayment, fundPayments, listLoanTypes, listLoans, scheduleStatus, skipMonthsByLoan, voidPayment, type LoanRow } from './loans';
 import { SavingsError, WITHDRAWAL_KINDS, getSavingsSettings, listMembers, type MemberRow, type SavingsSettings } from './savings';
 
 /**
@@ -46,7 +45,8 @@ const finalOnly = inArray(payrollBatches.status, ['locked', 'released']);
 const payMonth = sql<string>`to_char(${payrollRuns.payDate}, 'YYYY-MM')`;
 type ByMonth = Map<string, Map<string, number>>;
 
-function group(rows: Array<{ id: string; month: string; total: number | string }>, into: ByMonth = new Map()): ByMonth {
+function group(rows: Array<{ id: string; month: string; total: number | string }>): ByMonth {
+	const into: ByMonth = new Map();
 	for (const r of rows) {
 		const months = into.get(r.id) ?? new Map<string, number>();
 		months.set(r.month, (months.get(r.month) ?? 0) + Number(r.total));
@@ -86,36 +86,6 @@ async function withdrawnByMonth(memberIds: string[]): Promise<ByMonth> {
 			.where(and(inArray(savingsEntries.memberId, memberIds), inArray(savingsEntries.kind, WITHDRAWAL_KINDS), isNull(savingsEntries.voidedAt)))
 			.groupBy(savingsEntries.memberId, month)
 	);
-}
-
-/** Loan money received, by month: payroll deductions by pay date, direct payments by the day they were paid. */
-async function repaidByMonth(loanIds: string[]): Promise<ByMonth> {
-	if (loanIds.length === 0) return new Map();
-	const paidMonth = sql<string>`to_char(${employeeLoanPayments.paidOn}, 'YYYY-MM')`;
-	const [payroll, direct] = await Promise.all([
-		db
-			.select({
-				id: payrollLoanDeductions.loanId,
-				month: payMonth,
-				total: sql<number>`sum(${payrollLoanDeductions.deductedCentavos})::bigint`
-			})
-			.from(payrollLoanDeductions)
-			.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollLoanDeductions.lineId))
-			.innerJoin(payrollBatches, eq(payrollBatches.id, payrollRunLines.batchId))
-			.innerJoin(payrollRuns, eq(payrollRuns.id, payrollRunLines.runId))
-			.where(and(inArray(payrollLoanDeductions.loanId, loanIds), finalOnly))
-			.groupBy(payrollLoanDeductions.loanId, payMonth),
-		db
-			.select({
-				id: employeeLoanPayments.loanId,
-				month: paidMonth,
-				total: sql<number>`sum(${employeeLoanPayments.amountCentavos})::bigint`
-			})
-			.from(employeeLoanPayments)
-			.where(and(inArray(employeeLoanPayments.loanId, loanIds), isNull(employeeLoanPayments.voidedAt)))
-			.groupBy(employeeLoanPayments.loanId, paidMonth)
-	]);
-	return group(direct, group(payroll));
 }
 
 export interface FundMember extends MemberRow {
@@ -167,10 +137,10 @@ export async function getFund(organizationId: string): Promise<Fund> {
 	// A cancelled loan was never released, so no money moved.
 	const loans = allLoans.filter((l) => l.status !== 'cancelled');
 	const loanIds = loans.map((l) => l.id);
-	const [saved, withdrawn, repaid, skips, spent, shared] = await Promise.all([
+	const [saved, withdrawn, payments, skips, spent, shared] = await Promise.all([
 		savedByMonth(members.map((m) => m.id)),
 		withdrawnByMonth(members.map((m) => m.id)),
-		repaidByMonth(loanIds),
+		fundPayments(loanIds),
 		skipMonthsByLoan(loanIds),
 		db
 			.select({ on: savingsExpenses.spentOn, amount: savingsExpenses.amountCentavos })
@@ -184,14 +154,10 @@ export async function getFund(organizationId: string): Promise<Fund> {
 	const thisMonth = businessDateFor(TZ).slice(0, 7);
 
 	const savings = members.reduce((t, m) => t + m.balanceCentavos, 0);
-	let earned = 0;
-	let lent = 0;
-	for (const l of loans) {
-		const paid = l.deductedCentavos + l.paidOutsideCentavos;
-		const interest = interestEarned(l, paid);
-		earned += interest;
-		lent += amountLent(l) - (paid - interest);
-	}
+	const interestTo = (last: string) =>
+		loans.reduce((t, l) => t + replayLoan(l, (payments.get(l.id) ?? []).filter((p) => p.date.slice(0, 7) <= last)).earned, 0);
+	const earned = interestTo('9999-12');
+	const lent = loans.reduce((t, l) => t + l.payoffCentavos, 0);
 	const spentTo = (last: string) => spent.reduce((t, x) => (x.on.slice(0, 7) <= last ? t + x.amount : t), 0);
 	const sharedTotal = shared.reduce((t, y) => t + y.amount, 0);
 	const unshared = earned - spentTo('9999-12') - sharedTotal;
@@ -200,8 +166,7 @@ export async function getFund(organizationId: string): Promise<Fund> {
 	// Each year's earnings are shared by month-end savings of that year, so saving more or earlier earns more.
 	const estimates = members.map(() => 0);
 	const openYears: OpenYear[] = [];
-	const interestTo = (last: string) => loans.reduce((t, l) => t + interestEarned(l, upTo(repaid.get(l.id), last)), 0);
-	const months = [...[...repaid.values()].flatMap((m) => [...m.keys()]), ...spent.map((x) => x.on.slice(0, 7))].sort();
+	const months = [...[...payments.values()].flatMap((list) => list.map((p) => p.date.slice(0, 7))), ...spent.map((x) => x.on.slice(0, 7))].sort();
 	const horizon = [thisMonth, months.at(-1) ?? thisMonth].sort().at(-1)!;
 	const firstOpen = shared.length > 0 ? Math.max(...shared.map((y) => y.year)) + 1 : Number((months[0] ?? horizon).slice(0, 4));
 	let given = sharedTotal;

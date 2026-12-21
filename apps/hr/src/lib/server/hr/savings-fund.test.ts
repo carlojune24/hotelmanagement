@@ -2,12 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
 	FUND_KIND,
 	borrowLimit,
-	interestEarned,
 	loanTerms,
-	payoffAmount,
 	repaymentSchedule,
+	replayLoan,
 	sharePool,
-	type FundLoanFigures
+	type FundLoanFigures,
+	type FundPayment
 } from '$lib/savings-core';
 import { cleanupTestEstablishments, cleanupTestOrg, createTestOrg, createTestStaff } from './test-helpers';
 
@@ -47,16 +47,50 @@ describe('fund loan maths', () => {
 				}
 	});
 
-	it('earns interest as it is paid and drops the rest on an early payoff', () => {
+	describe('replaying payments', () => {
 		const t = loanTerms({ amount: 1_000_000, rateBps: 100, contribution: 100_000, maxTermMonths: 24 });
 		const loan: FundLoanFigures = { principalCentavos: t.total, interestCentavos: t.interest, interestRateBps: 100, amortizationCentavos: t.payment };
-		expect(interestEarned(loan, 0)).toBe(0);
-		expect(payoffAmount(loan, 0)).toBe(1_000_000);
-		expect(interestEarned(loan, 50_000)).toBe(10_000); // half a payment covers the month's interest first
-		expect(interestEarned(loan, 100_000)).toBe(10_000);
-		expect(payoffAmount(loan, 100_000)).toBe(910_000);
-		expect(interestEarned(loan, t.total)).toBe(t.interest);
-		expect(payoffAmount(loan, t.total)).toBe(0);
+		const play = (...p: Array<[FundPayment['kind'], number]>) => replayLoan(loan, p.map(([kind, amount]) => ({ kind, amount })));
+
+		it('follows the schedule through payroll, interest first', () => {
+			expect(play()).toEqual({ earned: 0, owed: 1_000_000, total: t.total });
+			expect(play(['payroll', 50_000])).toEqual({ earned: 10_000, owed: 960_000, total: t.total });
+			expect(play(['payroll', 50_000], ['payroll', 50_000])).toEqual({ earned: 10_000, owed: 910_000, total: t.total });
+			expect(play(['payroll', t.total])).toEqual({ earned: t.interest, owed: 0, total: t.total });
+		});
+
+		it('charges an extra payment one month of interest and takes the rest off the loan', () => {
+			const s = play(['direct', 500_000]);
+			expect(s).toMatchObject({ earned: 10_000, owed: 510_000 });
+			expect(s.total).toBeLessThan(t.total);
+			// A direct payment no bigger than the month's payment is the same as paying it through payroll.
+			expect(play(['direct', 100_000])).toEqual(play(['payroll', 100_000]));
+			// Half the month is already paid: only the part past it is extra.
+			expect(play(['payroll', 50_000], ['direct', 150_000])).toMatchObject({ earned: 10_000, owed: 810_000 });
+		});
+
+		it('stops interest at a payoff or when a leaver is settled', () => {
+			expect(play(['payroll', 100_000], ['final', 910_000])).toEqual({ earned: 10_000, owed: 0, total: 1_010_000 });
+			expect(play(['final', 400_000])).toEqual({ earned: 0, owed: 600_000, total: 1_000_000 });
+			expect(play(['final', 400_000], ['payroll', 100_000])).toEqual({ earned: 0, owed: 500_000, total: 1_000_000 });
+		});
+
+		it('never loses a centavo, whatever the mix', () => {
+			for (const a of [1, 9_999, 10_000, 99_999, 100_001, 333_333])
+				for (const b of [1, 50_000, 100_000, 250_007])
+					for (const kind of ['direct', 'final'] as const) {
+						const s = play(['payroll', b], [kind, a], ['payroll', b]);
+						expect(s.earned + 1_000_000 - s.owed).toBe(a + b + b);
+						expect(s.total).toBeLessThanOrEqual(t.total);
+						expect(play(['payroll', b], [kind, a], ['payroll', b], ['payroll', s.total - a - b - b]).owed).toBe(0);
+					}
+		});
+
+		it('matches the example: ₱25,000 back on a ₱50,000 loan leaves ₱25,500', () => {
+			const big = loanTerms({ amount: 5_000_000, rateBps: 100, contribution: 250_000, maxTermMonths: 24 });
+			const l = { principalCentavos: big.total, interestCentavos: big.interest, interestRateBps: 100, amortizationCentavos: big.payment };
+			expect(replayLoan(l, [{ kind: 'direct', amount: 2_500_000 }]).owed).toBe(2_550_000);
+		});
 	});
 
 	it('names the rule that limits a loan', () => {
@@ -294,6 +328,18 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 		await L.addPayment(org, { loanId: loan.id, paidOn: '2025-12-31', amount: 200 }, null); // ₱10 interest
 		await L.addPayment(org, { loanId: loan.id, paidOn: '2026-05-10', amount: 200 }, null); // ₱8.10 interest
 		expect((await fund()).earned).toBe(1_000 + 1_000 + 810);
+	});
+
+	it('takes an extra payment off the loan, and puts the interest back when it is voided', async () => {
+		const before = await member(benMember);
+		const { payment } = await L.addPayment(org, { loanId: before.loan!.id, paidOn: today, amount: 400 }, null);
+		const after = await member(benMember);
+		// ₱618.10 owed: one month's interest is ₱6.18, the other ₱393.82 comes off the loan.
+		expect(before.owesCentavos).toBe(61_810);
+		expect(after.owesCentavos).toBe(61_810 - 40_000 + 618);
+		expect(after.loan!.principalCentavos).toBeLessThan(before.loan!.principalCentavos);
+		await L.voidPayment(org, { paymentId: payment.id, reason: 'Entered twice' }, null);
+		expect(await member(benMember)).toMatchObject({ owesCentavos: 61_810, loan: { principalCentavos: before.loan!.principalCentavos } });
 	});
 
 	const stamp = async (year: number) => F.shareStamp((await fund()).openYears.find((y) => y.year === year)!);
