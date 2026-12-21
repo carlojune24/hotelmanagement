@@ -292,6 +292,11 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      - **Payroll:** savings and loan payment are separate payslip lines. The loan payment is the higher of the monthly
        contribution or what finishes the loan within the maximum term. When pay is short: existing loans, fund loan,
        then savings; missed savings are not carried over. Savings stop exactly at the target.
+       The fund (its loan and savings, not other loans) leaves each payslip at least the lowest take-home pay set in
+       Settings, ₱1,000 to start with (2026-12-21).
+     - **Unpaid loans of a leaver** are not written off: each open loan shows on the clearance checklist and its printout
+       and blocks clearing until paid.
+     - **First deduction** defaults to the month after today; HR can pick any month from the release on.
      - **Yearly sharing:** (interest earned − expenses) by peso-months (month-end savings added up); paid out, not
        added to savings. Members withdraw savings only when they leave.
      - **Phases:** (1) membership, savings deduction, `/savings`, settings; (2) fund loans with interest and limits;

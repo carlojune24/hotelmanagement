@@ -33,7 +33,9 @@ const settingsSchema = z.object({
 	maxLoanCentavos: z.number().int().positive().default(5_000_000),
 	/** A member can borrow up to this many times their own savings. */
 	loanMultiple: z.number().positive().max(100).default(3),
-	maxTermMonths: z.number().int().min(1).max(120).default(24)
+	maxTermMonths: z.number().int().min(1).max(120).default(24),
+	/** The fund (its loan, then savings) never takes a payslip below this. */
+	minTakeHomeCentavos: z.number().int().min(0).default(100_000)
 });
 export type SavingsSettings = z.infer<typeof settingsSchema>;
 
@@ -42,7 +44,8 @@ export const savingsSettingsForm = z.object({
 	interest: z.coerce.number().min(0, 'Interest cannot be negative.').max(10, 'Interest is at most 10% a month.'),
 	maxLoan: z.coerce.number().min(1, 'Enter a largest loan of at least ₱1.').max(100_000_000),
 	multiple: z.coerce.number().min(0.1, 'Enter how many times their savings a member can borrow.').max(100),
-	maxTerm: z.coerce.number().int('The longest term is in whole months.').min(1, 'The longest term is at least 1 month.').max(120, 'The longest term is at most 120 months.')
+	maxTerm: z.coerce.number().int('The longest term is in whole months.').min(1, 'The longest term is at least 1 month.').max(120, 'The longest term is at most 120 months.'),
+	minTakeHome: z.coerce.number().min(0, 'The lowest take-home pay cannot be negative.').max(1_000_000)
 });
 
 async function orgConfig(organizationId: string) {
@@ -66,7 +69,8 @@ export async function saveSavingsSettings(organizationId: string, input: z.infer
 		interestBps: Math.round(input.interest * 100),
 		maxLoanCentavos: centavos(input.maxLoan),
 		loanMultiple: input.multiple,
-		maxTermMonths: input.maxTerm
+		maxTermMonths: input.maxTerm,
+		minTakeHomeCentavos: centavos(input.minTakeHome)
 	});
 	await db
 		.update(organizations)

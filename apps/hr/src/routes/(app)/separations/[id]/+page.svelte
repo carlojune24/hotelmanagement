@@ -489,6 +489,15 @@
 	<section class="panel space-y-4 p-5 md:p-6" aria-label="Clearance">
 		<h2 class="text-xl font-light">{sv ? 5 : 4} · Clearance</h2>
 		<ul class="space-y-1 text-sm">
+			{#each data.loans as l (l.id)}
+				<li class="flex items-center justify-between gap-3 rounded-xl bg-white/70 px-3 py-2">
+					<span class="flex items-center gap-3">
+						<span class="size-5 shrink-0 rounded-full border border-ink/30" aria-hidden="true"></span>
+						{l.label} paid in full
+					</span>
+					<span class="font-medium text-danger tabular-nums">{money(l.balance)} owed</span>
+				</li>
+			{/each}
 			{#each data.clearance as c (c.id)}
 				<li>
 					<form method="POST" action="?/check" use:enhance={submit} class="flex items-center justify-between gap-3 rounded-xl bg-white/70 px-3 py-2">

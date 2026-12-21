@@ -29,7 +29,8 @@ import { appliesToCutoff, bucketsOf, type LinePayItem } from '$lib/pay-items-cor
 import { costCenterNames } from './cost-centers';
 import { allocate, byPriority, closeSettledLoans, loansDueFor, overpaidFundLoans, reopenSettledLoans, type LoanDue } from './loans';
 import { parseNightDiff } from './night-diff';
-import { alreadyWithdrawn, overTarget, savingsDueFor, type SavingDue } from './savings';
+import { FUND_KIND } from '$lib/savings-core';
+import { alreadyWithdrawn, getSavingsSettings, overTarget, savingsDueFor, type SavingDue } from './savings';
 import { historiesFor, payTermsFor, type PayTerms } from './salary';
 import { agencyLabel, remittedAgenciesForBatch } from './remittance';
 
@@ -418,6 +419,7 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 	});
 	const loanDues = await loansDueFor(run, candidateIds);
 	const savingDues = await savingsDueFor(run, candidateIds);
+	const { minTakeHomeCentavos } = await getSavingsSettings(run.organizationId);
 	const ccNames = await costCenterNames(est.organizationId);
 	const histories = await historiesFor(candidateIds);
 
@@ -506,15 +508,13 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 			adjustments: adjustmentsFor(emp.id),
 			...coverageInputOf(emp)
 		};
-		// Price the pay without loans first, then take each loan, then savings, from what is left — net never goes below zero.
+		// Price the pay without loans first, then take each loan, then savings, from what is left.
 		let computed = computePayrollLine(lineInput);
 		const dues = loanDues.get(emp.id) ?? [];
-		const taken = allocate(dues.map((d) => d.due), computed.line.net_pay);
-		const loanTotal = taken.reduce((a, b) => a + b, 0);
 		const savingDue = savingDues.get(emp.id);
-		const saving = savingDue
-			? { ...savingDue, deducted: allocate([savingDue.due], computed.line.net_pay - loanTotal)[0]! }
-			: null;
+		const { taken, saved } = takeFromPay(dues, savingDue?.due ?? 0, computed.line.net_pay, minTakeHomeCentavos);
+		const loanTotal = taken.reduce((a, b) => a + b, 0);
+		const saving = savingDue ? { ...savingDue, deducted: saved } : null;
 		if (loanTotal > 0 || saving?.deducted) {
 			computed = computePayrollLine({
 				...lineInput,
@@ -668,6 +668,18 @@ export const adjustmentSchema = z.object({
 
 const centavos = (pesos: number) => Math.round(pesos * 100);
 
+/**
+ * Splits net pay over the loans (in `byPriority` order, so fund loans are last), then savings. Other loans can take
+ * all of it; the savings fund always leaves `keep`, and savings give way before the fund loan does.
+ */
+export function takeFromPay(loans: Array<{ kind: string; due: number }>, saving: number, net: number, keep: number) {
+	const dues = (fund: boolean) => loans.filter((l) => (l.kind === FUND_KIND) === fund).map((l) => l.due);
+	const others = allocate(dues(false), net);
+	const left = net - others.reduce((a, b) => a + b, 0);
+	const fund = allocate([...dues(true), saving], left - keep);
+	return { taken: [...others, ...fund.slice(0, -1)], saved: fund.at(-1)! };
+}
+
 /** Re-prices one line from the figures already stored, with Main HR's adjustments applied. */
 export async function adjustLine(input: z.infer<typeof adjustmentSchema>) {
 	const row = await db
@@ -731,9 +743,14 @@ export async function adjustLine(input: z.infer<typeof adjustmentSchema>) {
 	};
 	const withoutLoans =
 		gross - Object.entries(others).filter(([k]) => k !== 'loans' && k !== 'savings').reduce((a, [, v]) => a + v, 0);
-	const taken = allocate(loanRows.map((r) => r.dueCentavos), withoutLoans);
+	const { minTakeHomeCentavos } = await getSavingsSettings(row.run.organizationId);
+	const { taken, saved } = takeFromPay(
+		loanRows.map((r) => ({ kind: r.kind, due: r.dueCentavos })),
+		savingRow?.dueCentavos ?? 0,
+		withoutLoans,
+		minTakeHomeCentavos
+	);
 	const loanTotal = taken.reduce((a, b) => a + b, 0);
-	const saved = savingRow ? allocate([savingRow.dueCentavos], withoutLoans - loanTotal)[0]! : 0;
 	const deductions = { ...others, loans: loanTotal, savings: saved };
 	const net = gross - Object.values(deductions).reduce((a, b) => a + b, 0);
 

@@ -164,6 +164,15 @@
 
 	<h2 class="mt-5 border-b border-ink/30 pb-1 text-xs font-semibold tracking-wide uppercase">Clearance</h2>
 	<ul class="mt-1">
+		{#each data.openLoans as l (l.id)}
+			<li class="flex items-center justify-between border-b border-ink/10 py-1.5">
+				<span class="flex items-center gap-2">
+					<span class="inline-block size-3.5 border border-ink/60"></span>
+					{l.label} paid in full
+				</span>
+				<span class="text-xs tabular-nums">{money(l.balance)} owed</span>
+			</li>
+		{/each}
 		{#each data.clearance as c (c.id)}
 			<li class="flex items-center justify-between border-b border-ink/10 py-1.5">
 				<span class="flex items-center gap-2">

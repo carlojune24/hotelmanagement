@@ -110,7 +110,7 @@
 			intro: `SSS, Pag-IBIG and company loans taken out of pay, with the balance tracked from payroll and from money received outside payroll.`,
 			items: [
 				[`How a loan is deducted`, `Each month the agreed monthly amount is taken, half in each cutoff on a twice-a-month run and all of it on a monthly run, starting from the loan's first month. Only a loan with status Active is deducted.`],
-				[`When pay cannot cover it`, `Loans are taken after tax and contributions, government loans first, from what is left, and net pay never goes below zero. Whatever could not be taken is carried into the next cutoff, capped at the remaining balance.`],
+				[`When pay cannot cover it`, `Loans are taken after tax and contributions, government loans first, from what is left, and net pay never goes below zero. A savings fund loan stops earlier, at the lowest take-home pay set in Settings → Savings fund. Whatever could not be taken is carried into the next cutoff, capped at the remaining balance.`],
 				[`Balance`, `Principal − already paid before this system − deducted by locked or released payslips − payments received outside payroll. Draft payslips do not count until locked.`],
 				[`Already paid`, `Amount paid before the system took over, entered when the loan is recorded. It counts against the principal like a deduction but is not on any payslip.`],
 				[`Payments received directly`, `Cash or transfers the employee paid straight to the lender or the company. They reduce the balance, never appear on an agency schedule, and can be voided.`],
@@ -130,7 +130,7 @@
 			items: [
 				[`Adding a member`, `Enter the monthly amount, the first month, anything saved before this system, and the date they signed the deduction consent. An employee can be a member once.`],
 				[`How it is deducted`, `Half in each cutoff on a twice-a-month run and all of it on a monthly run. It is taken last, after tax, contributions and loans, and prints on the payslip as Savings fund.`],
-				[`When pay cannot cover it`, `Only what is left is saved, and net pay never goes below zero. The missing part is not carried to the next payslip; reaching the target just takes longer.`],
+				[`When pay cannot cover it`, `The fund leaves the payslip at least the lowest take-home pay set in Settings → Savings fund. Savings are reduced first, then the fund loan; other loans are still taken. A missed loan payment is carried to the next payslip; missed savings are not, so reaching the target just takes longer.`],
 				[`Balance`, `Saved before this system + saved on locked or released payslips. Draft payslips do not count until locked.`],
 				[`Reaching the target`, `The last deduction is trimmed so savings land exactly on the target, then payroll stops. Raising the target starts it again.`],
 				[`"Would save past the target" when locking`, `Two cutoffs were drafted together, or the member or target changed after generating. Regenerate the batch, then lock it.`],

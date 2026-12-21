@@ -248,9 +248,9 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 		const type = (await L.listLoanTypes(org)).find((t) => t.key === FUND_KIND)!;
 		await expect(L.updateLoanType(org, type.id, { name: type.name, remitTo: 'sss', active: true })).rejects.toThrow(/Only its name/);
 		// A new rate is for new loans.
-		await S.saveSavingsSettings(org, { target: 50_000, interest: 2, maxLoan: 50_000, multiple: 3, maxTerm: 24 });
+		await S.saveSavingsSettings(org, { target: 50_000, interest: 2, maxLoan: 50_000, multiple: 3, maxTerm: 24, minTakeHome: 0 });
 		expect((await L.listLoans(org, { id: loanId }))[0]!.interestRateBps).toBe(100);
-		await S.saveSavingsSettings(org, { target: 50_000, interest: 1, maxLoan: 50_000, multiple: 3, maxTerm: 24 });
+		await S.saveSavingsSettings(org, { target: 50_000, interest: 1, maxLoan: 50_000, multiple: 3, maxTerm: 24, minTakeHome: 0 });
 	});
 
 	it('is deducted after a company loan and before savings, and earns only once locked', async () => {

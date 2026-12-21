@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cleanupTestEstablishments, cleanupTestOrg, createTestOrg, createTestStaff } from './test-helpers';
+import { FUND_KIND } from '$lib/savings-core';
+import { takeFromPay } from './payroll';
 import { filterMembers, memberState, reachMonth, savingDue, type MemberRow } from './savings';
 
 describe('savings rules', () => {
@@ -8,6 +10,15 @@ describe('savings rules', () => {
 		expect(savingDue({ scheduled: 50_000, balance: 4_970_000, target: 5_000_000 })).toBe(30_000);
 		expect(savingDue({ scheduled: 50_000, balance: 5_000_000, target: 5_000_000 })).toBe(0);
 		expect(savingDue({ scheduled: 50_000, balance: 6_000_000, target: 5_000_000 })).toBe(0); // target was lowered
+	});
+
+	it('cuts savings first, then the fund loan, and never holds back other loans', () => {
+		const loans = [{ kind: 'company', due: 300 }, { kind: FUND_KIND, due: 200 }];
+		expect(takeFromPay(loans, 100, 1_000, 100)).toEqual({ taken: [300, 200], saved: 100 });
+		expect(takeFromPay(loans, 100, 1_000, 450)).toEqual({ taken: [300, 200], saved: 50 });
+		expect(takeFromPay(loans, 100, 1_000, 600)).toEqual({ taken: [300, 100], saved: 0 });
+		expect(takeFromPay(loans, 100, 350, 600)).toEqual({ taken: [300, 0], saved: 0 });
+		expect(takeFromPay([], 0, 350, 600)).toEqual({ taken: [], saved: 0 });
 	});
 
 	it('works out the month the target is reached', () => {
@@ -59,6 +70,7 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 	let batch1 = '';
 	let batch2 = '';
 	const runIds: string[] = [];
+	const rules = { target: 50_000, interest: 1, maxLoan: 50_000, multiple: 3, maxTerm: 24, minTakeHome: 0 };
 
 	const dtr = async (date: string) => {
 		const [s] = await db
@@ -97,6 +109,7 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 	beforeAll(async () => {
 		org = await createTestOrg();
 		await P.saveDayFactor(org, 313);
+		await S.saveSavingsSettings(org, rules);
 		await L.listLoanTypes(org);
 		const [e] = await db
 			.insert(establishments)
@@ -176,6 +189,25 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 		expect((await line(batch1)).saving).toEqual({ due: 5_000, deducted: 2_000 });
 	});
 
+	it('leaves the lowest take-home pay, on generate and on adjust', async () => {
+		await L.setLoanStatus(org, { loanId, to: 'paused' });
+		await P.generateBatch(batch1);
+		const free = (await line(batch1)).l.netPayCentavos + 5_000;
+		await S.saveSavingsSettings(org, { ...rules, minTakeHome: (free - 3_000) / 100 });
+		await P.generateBatch(batch1);
+		const kept = await line(batch1);
+		expect(kept.saving).toEqual({ due: 5_000, deducted: 3_000 });
+		expect(kept.l.netPayCentavos).toBe(free - 3_000);
+		await P.adjustLine({ lineId: kept.l.id, cashAdvance: 10, withholdingOverride: null });
+		expect((await line(batch1)).saving).toEqual({ due: 5_000, deducted: 2_000 });
+		expect((await line(batch1)).l.netPayCentavos).toBe(free - 3_000);
+		// Put things back for the tests below.
+		await S.saveSavingsSettings(org, rules);
+		await L.setLoanStatus(org, { loanId, to: 'active' });
+		await P.adjustLine({ lineId: (await line(batch1)).l.id, cashAdvance: 0, withholdingOverride: null });
+		await P.generateBatch(batch1);
+	});
+
 	it('does not carry a shortfall, and locks and unlocks with the batch', async () => {
 		await P.lockBatch(batch1, null);
 		expect(await balance()).toBe(4_990_000);
@@ -206,7 +238,7 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 		const may = { id: '00000000-0000-4000-8000-000000000001', organizationId: org, cutoffEnd: '2026-05-15', payDate: '2026-05-20', frequency: 'semi_monthly' };
 		const due = async (run = may) => (await S.savingsDueFor(run, [ana])).get(ana)?.due ?? 0;
 		expect(await due()).toBe(0);
-		await S.saveSavingsSettings(org, { target: 60_000, interest: 1, maxLoan: 50_000, multiple: 3, maxTerm: 24 });
+		await S.saveSavingsSettings(org, { ...rules, target: 60_000 });
 		expect(await due()).toBe(5_000);
 		expect(await due({ ...may, payDate: '2026-03-20' })).toBe(0); // before their first month
 		expect(await P.getDayFactor(org)).toBe(313); // the other company settings survive

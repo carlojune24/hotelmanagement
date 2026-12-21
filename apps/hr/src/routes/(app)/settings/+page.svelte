@@ -270,6 +270,21 @@ deletingLeave = null;
 				<Input id="savingsMaxTerm" name="maxTerm" type="number" min="1" max="120" step="1" value={data.savings.maxTermMonths} required />
 				<p class="text-xs text-ink-muted">The payment matches their savings amount, or more if needed to finish by then.</p>
 			</div>
+			<div class="space-y-1.5">
+				<Label for="savingsMinTakeHome">Lowest take-home pay per payslip (₱)</Label>
+				<Input
+					id="savingsMinTakeHome"
+					name="minTakeHome"
+					type="number"
+					min="0"
+					step="0.01"
+					value={(data.savings.minTakeHomeCentavos / 100).toFixed(2)}
+					required
+				/>
+				<p class="text-xs text-ink-muted">
+					When pay is short, savings are reduced first, then the fund loan. Government and company loans are still taken in full.
+				</p>
+			</div>
 			<div class="sm:col-span-2">
 				<Button type="submit" variant="outline" disabled={busy}>Save</Button>
 			</div>
