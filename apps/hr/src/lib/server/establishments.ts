@@ -10,7 +10,8 @@ export class EstablishmentError extends Error {}
 export { establishmentSchema, type EstablishmentInput };
 
 export async function getOrganization() {
-	const org = await db.select().from(organizations).limit(1).then((r) => r.at(0));
+	// Oldest first: without an order, any update to a company row can change which one comes back.
+	const org = await db.select().from(organizations).orderBy(asc(organizations.createdAt)).limit(1).then((r) => r.at(0));
 	if (!org) throw new EstablishmentError('No organization exists yet — run `pnpm db:seed`.');
 	return org;
 }

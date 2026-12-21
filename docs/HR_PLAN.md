@@ -281,6 +281,29 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      that day's rate; contributions use the rate on the cutoff's last day. A change of *pay basis* inside a cutoff
      starts with the next cutoff. Locked payslips never change; the payslip print states the split. Future-dated
      raises are kept and take effect on their date.
+   - **Savings Fund (approved 2026-12-21; phase 1 built, migration `0033`; phases 2–4 not started).** Members save through payroll up to a target and can
+     borrow from the fund. Fund rules are Main HR's under **Settings**; starting values: interest 1% a month, target
+     ₱50,000, maximum loan ₱50,000, loan multiple 3× savings, maximum term 24 months. The monthly contribution is per member.
+     - **Interest** is on the remaining balance. The rate is copied onto the loan at release, so a change affects new
+       loans only. A skipped or short month adds no interest; paying off early drops interest not yet earned.
+     - **Loan limit:** the lowest of multiple × own savings, the maximum loan, and the fund's available cash. One open
+       fund loan per member.
+     - **Payroll:** savings and loan payment are separate payslip lines. The loan payment is the higher of the monthly
+       contribution or what finishes the loan within the maximum term. When pay is short: existing loans, fund loan,
+       then savings; missed savings are not carried over. Savings stop exactly at the target.
+     - **Yearly sharing:** (interest earned − expenses) by peso-months (month-end savings added up); paid out, not
+       added to savings. Members withdraw savings only when they leave.
+     - **Phases:** (1) membership, savings deduction, `/savings`, settings; (2) fund loans with interest and limits;
+       (3) yearly sharing, register, member statement; (4) offset and refund on separation. Balances are derived, never
+       stored.
+     - **Built in phase 1:** `/savings` (members, balances, progress, add/edit/stop, print), the payroll deduction
+       (its own `savings` key, taken after loans), Settings → Savings fund (target only; the loan rules arrive with
+       phase 2, where they first do something), guide text. Locking refuses a batch that would pass the target.
+       Until phase 4, savings of someone who left are flagged on `/savings` but cannot be paid out in the app.
+     - **Shown from phase 2:** total fund = savings + interest earned = cash + lent out; per member total owned and what
+       they owe; a borrowers filter with the part not covered by savings.
+     - **Client to confirm:** signed deduction consent, whether the fund must be registered, tax on interest and shares,
+       and who holds the money (a separate bank account is best).
    - **PLANNED — editable statutory rates (added 2026-10-13, not started).** Today the rates are hard-coded in
      `packages/hr-core/src/statutory/*` and the run page's "Rates in force" text is a separate hand-copy
      (`RATES_IN_FORCE` in `payroll.ts`), so a rate change is a code release and the two can drift. Plan:

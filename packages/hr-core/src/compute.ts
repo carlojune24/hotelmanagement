@@ -48,6 +48,8 @@ export interface PayrollAdjustments {
 	otherEarningsCentavos: number;
 	cashAdvanceCentavos: number;
 	loansCentavos: number;
+	/** Employee savings fund, set by payroll after loans. */
+	savingsCentavos?: number;
 	otherDeductionsCentavos: number;
 	/** When set, replaces the computed withholding tax (e.g. a minimum-wage earner, or a correction). */
 	withholdingOverrideCentavos: number | null;
@@ -284,6 +286,7 @@ export function computePayrollLine(input: ComputePayrollLineInput): ComputedPayr
 		withholding_tax: withholding,
 		cash_advance: adj.cashAdvanceCentavos,
 		loans: adj.loansCentavos,
+		savings: adj.savingsCentavos ?? 0,
 		tardiness_undertime: tardinessUndertime,
 		other: adj.otherDeductionsCentavos
 	};

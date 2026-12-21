@@ -35,6 +35,7 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
 			holidays: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'leave:*'),
 			remittances: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),
 			loans: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),
+			savings: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),
 			separations: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),
 			bonuses: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),
 			payItems: locals.user.isSystemAdmin || roleCan(access.orgCaps, 'payroll:*'),

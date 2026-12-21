@@ -746,7 +746,7 @@ export const payrollRunLines = pgTable(
 		/** `{ basic, overtime, holiday_premium, night_diff, allowances, other }` — @mm/hr-core's shape. */
 		earnings: jsonb('earnings').notNull(),
 		grossCentavos: bigint('gross_centavos', { mode: 'number' }).notNull(),
-		/** `{ sss_ee, philhealth_ee, pagibig_ee, withholding_tax, cash_advance, loans, tardiness_undertime, other }` */
+		/** `{ sss_ee, philhealth_ee, pagibig_ee, withholding_tax, cash_advance, loans, savings, tardiness_undertime, other }` */
 		deductions: jsonb('deductions').notNull(),
 		/** `{ sss_er, philhealth_er, pagibig_er, ecc }` — for remittance, not netted. */
 		employerContributions: jsonb('employer_contributions').notNull(),
@@ -1174,6 +1174,74 @@ export const payrollLoanDeductions = pgTable(
 );
 
 /**
+ * A member of the employee savings fund. Payroll saves the monthly amount until the fund's target is reached.
+ * The balance is never stored: it is `savings_entries` plus what locked/released payslips saved.
+ */
+export const savingsMembers = pgTable(
+	'savings_members',
+	{
+		id: pk(),
+		organizationId: uuid('organization_id')
+			.notNull()
+			.references(() => organizations.id, { onDelete: 'restrict' }),
+		employeeId: uuid('employee_id')
+			.notNull()
+			.references(() => employees.id, { onDelete: 'restrict' }),
+		monthlyCentavos: bigint('monthly_centavos', { mode: 'number' }).notNull(),
+		/** `YYYY-MM` — the first pay month it is deducted in. */
+		startPeriod: text('start_period').notNull(),
+		/** When they signed the consent to have it deducted from pay. */
+		consentOn: date('consent_on', { mode: 'string' }).notNull(),
+		/** 'active' | 'stopped' */
+		status: text('status').notNull().default('active'),
+		statusNote: text('status_note'),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [uniqueIndex('savings_members_employee_idx').on(t.employeeId), index('savings_members_org_idx').on(t.organizationId)]
+);
+
+/** Savings recorded outside payroll: for now, what a member had saved before this system. Voided, never deleted. */
+export const savingsEntries = pgTable(
+	'savings_entries',
+	{
+		id: pk(),
+		memberId: uuid('member_id')
+			.notNull()
+			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
+		/** 'opening' */
+		kind: text('kind').notNull(),
+		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull(),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		voidedAt: timestamp('voided_at', { withTimezone: true }),
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' })
+	},
+	(t) => [index('savings_entries_member_idx').on(t.memberId)]
+);
+
+/** What one payslip line saved for a member. Like a loan deduction, it only counts once its batch is locked. */
+export const payrollSavingsDeductions = pgTable(
+	'payroll_savings_deductions',
+	{
+		id: pk(),
+		memberId: uuid('member_id')
+			.notNull()
+			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
+		lineId: uuid('line_id')
+			.notNull()
+			.references(() => payrollRunLines.id, { onDelete: 'cascade' }),
+		/** This cutoff's share, trimmed to the target. */
+		dueCentavos: bigint('due_centavos', { mode: 'number' }).notNull(),
+		/** What the pay could cover. A shortfall is not carried over; saving just takes longer. */
+		deductedCentavos: bigint('deducted_centavos', { mode: 'number' }).notNull(),
+		createdAt: createdAt()
+	},
+	(t) => [uniqueIndex('payroll_savings_deductions_line_idx').on(t.lineId), index('payroll_savings_deductions_member_idx').on(t.memberId)]
+);
+
+/**
  * The company's cost centers. An employee carries one by `code` (`employees.cost_center`); payroll freezes the
  * code and name onto each line and reports cost by it. Deactivate rather than delete: history keeps the code.
  */
@@ -1307,6 +1375,7 @@ export type SchedulePeriod = typeof schedulePeriods.$inferSelect;
 export type DtrSubmission = typeof dtrSubmissions.$inferSelect;
 export type EmployeeLoan = typeof employeeLoans.$inferSelect;
 export type LoanType = typeof loanTypes.$inferSelect;
+export type SavingsMember = typeof savingsMembers.$inferSelect;
 export type Announcement = typeof announcements.$inferSelect;
 export type PayrollRun = typeof payrollRuns.$inferSelect;
 export type PayrollBatch = typeof payrollBatches.$inferSelect;

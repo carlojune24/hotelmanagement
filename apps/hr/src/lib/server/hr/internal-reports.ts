@@ -137,7 +137,7 @@ export async function headcountReport(
 // ---------------------------------------------------------------------------
 
 const EARNING_KEYS = ['basic', 'overtime', 'holiday_premium', 'night_diff', 'allowances', 'other'] as const;
-const DEDUCTION_KEYS = ['sss_ee', 'philhealth_ee', 'pagibig_ee', 'withholding_tax', 'cash_advance', 'loans', 'tardiness_undertime', 'other'] as const;
+const DEDUCTION_KEYS = ['sss_ee', 'philhealth_ee', 'pagibig_ee', 'withholding_tax', 'cash_advance', 'loans', 'savings', 'tardiness_undertime', 'other'] as const;
 const EMPLOYER_KEYS = ['sss_er', 'philhealth_er', 'pagibig_er', 'ecc'] as const;
 
 export type PayrollTotals = {

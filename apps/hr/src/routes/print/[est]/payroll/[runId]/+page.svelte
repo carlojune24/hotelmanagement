@@ -6,9 +6,10 @@
 	let { data }: { data: PageData } = $props();
 
 	const showExtras = $derived(data.lines.some((l) => l.extras > 0));
+	const showSavings = $derived(data.lines.some((l) => l.saving));
 	const keys = [
 		'basic', 'overtime', 'premium', 'extras', 'gross', 'sss', 'philhealth', 'pagibig', 'tax',
-		'lateUndertime', 'loanDeductions', 'cashAdvance', 'otherDeductions', 'net'
+		'lateUndertime', 'loanDeductions', 'savings', 'cashAdvance', 'otherDeductions', 'net'
 	] as const;
 	const total = $derived(
 		Object.fromEntries(keys.map((k) => [k, data.lines.reduce((t, l) => t + l[k], 0)])) as Record<(typeof keys)[number], number>
@@ -62,7 +63,7 @@
 				<th colspan={incentiveCols} class="border-b border-ink/20 border-l">Incentives</th>
 				<th rowspan="2" class="border-b border-ink/30 border-l text-right align-bottom">Gross</th>
 				<th colspan="4" class="border-b border-ink/20 border-l">Government</th>
-				<th colspan="4" class="border-b border-ink/20 border-l">Other deductions</th>
+				<th colspan={showSavings ? 5 : 4} class="border-b border-ink/20 border-l">Other deductions</th>
 				<th rowspan="2" class="border-b border-ink/30 border-l text-right align-bottom">Net</th>
 				<th rowspan="2" class="w-32 border-b border-ink/30 border-l align-bottom">Signature</th>
 			</tr>
@@ -76,6 +77,7 @@
 				<th class="font-medium">Tax</th>
 				<th class="border-l font-medium">Late/UT</th>
 				<th class="font-medium">Loans</th>
+				{#if showSavings}<th class="font-medium">Savings</th>{/if}
 				<th class="font-medium">Cash adv.</th>
 				<th class="font-medium">Other</th>
 			</tr>
@@ -103,6 +105,7 @@
 					<td class="text-right tabular-nums">{amt(l.tax)}</td>
 					<td class="border-l text-right tabular-nums">{amt(l.lateUndertime)}</td>
 					<td class="text-right tabular-nums">{amt(l.loanDeductions)}</td>
+					{#if showSavings}<td class="text-right tabular-nums">{amt(l.savings)}</td>{/if}
 					<td class="text-right tabular-nums">{amt(l.cashAdvance)}</td>
 					<td class="text-right tabular-nums">{amt(l.otherDeductions)}</td>
 					<td class="border-l text-right font-medium tabular-nums">{money(l.net)}</td>
@@ -124,6 +127,7 @@
 				<td class="text-right tabular-nums">{amt(total.tax)}</td>
 				<td class="border-l text-right tabular-nums">{amt(total.lateUndertime)}</td>
 				<td class="text-right tabular-nums">{amt(total.loanDeductions)}</td>
+				{#if showSavings}<td class="text-right tabular-nums">{amt(total.savings)}</td>{/if}
 				<td class="text-right tabular-nums">{amt(total.cashAdvance)}</td>
 				<td class="text-right tabular-nums">{amt(total.otherDeductions)}</td>
 				<td class="border-l text-right tabular-nums">{money(total.net)}</td>

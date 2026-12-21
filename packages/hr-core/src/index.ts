@@ -183,6 +183,8 @@ export const payrollDeductions = z.object({
 	withholding_tax: amountMinor,
 	cash_advance: amountMinor,
 	loans: amountMinor,
+	/** Employee savings fund. Payslips from before the fund have no such key. */
+	savings: amountMinor.default(0),
 	tardiness_undertime: amountMinor,
 	other: amountMinor
 });

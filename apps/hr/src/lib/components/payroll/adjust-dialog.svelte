@@ -64,6 +64,21 @@
 						<p class="mt-1 text-xs text-ink-muted">Change a loan under Loans, then regenerate this batch.</p>
 					</div>
 				{/if}
+				{#if line.saving}
+					<div class="rounded-2xl bg-ink/5 px-4 py-3 text-sm">
+						<p class="flex justify-between gap-3 font-medium tabular-nums">
+							<span>Savings fund</span>
+							<span>
+								{money(line.saving.deducted)}{#if line.saving.deducted < line.saving.due}
+									<span class="font-normal text-ink-muted"> of {money(line.saving.due)}</span>{/if}
+							</span>
+						</p>
+						<p class="mt-1 text-xs text-ink-muted">
+							Taken last, from what pay is left. Change it under <a href="/savings" class="underline underline-offset-4">Savings</a>, then
+							regenerate this batch.
+						</p>
+					</div>
+				{/if}
 				<Dialog.Footer class="gap-2 pt-1">
 					<Button type="button" variant="outline" onclick={onclose}>Close</Button>
 					<Button type="submit" disabled={busy}>Save</Button>

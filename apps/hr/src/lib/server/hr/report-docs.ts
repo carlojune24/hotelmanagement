@@ -118,6 +118,7 @@ const DED_LABEL: Record<string, string> = {
 	withholding_tax: 'Withholding tax',
 	cash_advance: 'Cash advance',
 	loans: 'Loans',
+	savings: 'Savings fund',
 	tardiness_undertime: 'Late and undertime',
 	other: 'Other deductions'
 };

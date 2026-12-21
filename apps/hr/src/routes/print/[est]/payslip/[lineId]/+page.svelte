@@ -35,6 +35,7 @@
 			...(data.loans.length > 0
 				? data.loans.map((l) => [l.label, l.deducted] as [string, number])
 				: [['Loans', data.deductions.loans] as [string, number]]),
+			['Savings fund', data.deductions.savings],
 			...itemisedRows(otherDeductionItems, data.deductions.other, 'Other deductions')
 		].filter(([, v]) => (v as number) > 0) as Array<[string, number]>
 	);

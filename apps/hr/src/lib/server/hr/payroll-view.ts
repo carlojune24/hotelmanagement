@@ -46,6 +46,7 @@ export async function runView(runId: string) {
 					tax: deductions.withholding_tax ?? 0,
 					lateUndertime: deductions.tardiness_undertime ?? 0,
 					loanDeductions: deductions.loans ?? 0,
+					savings: deductions.savings ?? 0,
 					cashAdvance: deductions.cash_advance ?? 0,
 					otherDeductions: deductions.other ?? 0,
 					net: l.netPayCentavos,
@@ -53,6 +54,7 @@ export async function runView(runId: string) {
 					loans: ((l.detail as { loans?: Array<{ label: string; due: number; deducted: number }> } | null)?.loans ?? []).map(
 						(x) => ({ label: x.label, due: x.due, deducted: x.deducted })
 					),
+					saving: (l.detail as { savings?: { due: number; deducted: number } } | null)?.savings ?? null,
 					sharedWith: Object.keys(l.costByEstablishment as Record<string, number>)
 						.filter((id) => id !== l.establishmentId)
 						.map((id) => estName.get(id) ?? 'another establishment'),

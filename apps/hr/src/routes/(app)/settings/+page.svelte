@@ -24,6 +24,7 @@ import PlusIcon from '@lucide/svelte/icons/plus';
 		{ key: 'establishments', label: 'Establishment types' },
 { key: 'leave', label: 'Leave types' },
 		{ key: 'loans', label: 'Loan types' },
+		{ key: 'savings', label: 'Savings fund' },
 		{ key: 'remittances', label: 'Employer numbers' },
 		{ key: 'signin', label: 'Sign-in & email' },
 		{ key: 'clearance', label: 'Clearance items' },
@@ -35,7 +36,7 @@ import PlusIcon from '@lucide/svelte/icons/plus';
 	type Tab = (typeof TABS)[number]['key'];
 	// The tab lives in the address (?tab=) so a reload or a shared link lands on the same one.
 const tabParam = page.url.searchParams.get('tab');
-	let tab = $state<Tab>(tabParam === 'loans' || tabParam === 'leave' || tabParam === 'remittances' || tabParam === 'signin' || tabParam === 'clearance' || tabParam === 'logo' || tabParam === 'costcenters' || tabParam === 'payroll' || tabParam === 'contracts'
+	let tab = $state<Tab>(tabParam === 'loans' || tabParam === 'savings' || tabParam === 'leave' || tabParam === 'remittances' || tabParam === 'signin' || tabParam === 'clearance' || tabParam === 'logo' || tabParam === 'costcenters' || tabParam === 'payroll' || tabParam === 'contracts'
 			? tabParam
 			: 'establishments');
 	function pick(next: Tab) {
@@ -218,6 +219,32 @@ deletingLeave = null;
 			</Table.Body>
 		</Table.Root>
 </div>
+{:else if tab === 'savings'}
+	<div id="panel-savings" role="tabpanel" aria-labelledby="tab-savings" class="panel space-y-5 p-5 md:p-6">
+		<div class="max-w-2xl">
+			<h2 class="text-2xl font-light">Savings fund</h2>
+			<p class="mt-1 text-sm text-ink-muted">
+				How much each member saves in total. Payroll stops deducting when they reach it. If you raise it, members who had
+				finished start saving again. If you lower it, nobody loses what they already saved.
+			</p>
+		</div>
+		<form method="POST" action="?/saveSavings" use:enhance={submit} class="flex flex-wrap items-end gap-3">
+			<div class="space-y-1.5">
+				<Label for="savingsTarget">Target per member (₱)</Label>
+				<Input
+					id="savingsTarget"
+					name="target"
+					type="number"
+					min="1"
+					step="0.01"
+					value={(data.savings.targetCentavos / 100).toFixed(2)}
+					class="w-48"
+					required
+				/>
+			</div>
+			<Button type="submit" variant="outline" disabled={busy}>Save</Button>
+		</form>
+	</div>
 {:else if tab === 'signin'}
 	<div id="panel-signin" role="tabpanel" aria-labelledby="tab-signin" class="panel space-y-6 p-5 md:p-6" aria-label="Sign-in and email">
 		<div class="max-w-2xl">

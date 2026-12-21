@@ -9,6 +9,7 @@ export const RESERVED_SLUGS = new Set([
 	'payroll',
 	'remittances',
 	'loans',
+	'savings',
 	'announcements',
 	'settings',
 	'account',

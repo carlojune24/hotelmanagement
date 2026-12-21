@@ -6,9 +6,10 @@
 
 	let { b, onadjust }: { b: BatchView; onadjust: (line: LineView) => void } = $props();
 	const showExtras = $derived(b.lines.some((x) => x.extras > 0));
+	const showSavings = $derived(b.lines.some((x) => x.saving));
 	const keys = [
 		'basic', 'overtime', 'premium', 'extras', 'gross', 'sss', 'philhealth', 'pagibig', 'tax',
-		'lateUndertime', 'loanDeductions', 'cashAdvance', 'otherDeductions', 'net'
+		'lateUndertime', 'loanDeductions', 'savings', 'cashAdvance', 'otherDeductions', 'net'
 	] as const;
 	const total = $derived(
 		Object.fromEntries(keys.map((k) => [k, b.lines.reduce((t, l) => t + l[k], 0)])) as Record<(typeof keys)[number], number>
@@ -49,6 +50,7 @@
 						<span class="block text-[11px] tracking-wide uppercase">Other deductions</span>
 						<span class="mt-1 block leading-6 font-normal">Late / undertime</span>
 						<span class="block leading-6 font-normal">Loans</span>
+						{#if showSavings}<span class="block leading-6 font-normal">Savings</span>{/if}
 						<span class="block leading-6 font-normal">Cash advance</span>
 						<span class="block leading-6 font-normal">Other</span>
 					</Table.Head>
@@ -67,6 +69,9 @@
 								<p class="text-xs font-medium text-danger">
 									Loan only partly deducted — {money(l.loans.reduce((t, x) => t + (x.due - x.deducted), 0))} carried over
 								</p>
+							{/if}
+							{#if l.saving && l.saving.deducted < l.saving.due}
+								<p class="text-xs font-medium text-danger">Saved {money(l.saving.deducted)} of {money(l.saving.due)}</p>
 							{/if}
 							<div class="mt-2 flex flex-wrap gap-1.5">
 								{#if b.status === 'draft'}
@@ -93,6 +98,7 @@
 						<Table.Cell class="border-l border-dotted border-ink/20 text-right align-top text-sm leading-6 tabular-nums">
 							<span class="block">{amt(l.lateUndertime)}</span>
 							<span class="block">{amt(l.loanDeductions)}</span>
+							{#if showSavings}<span class="block">{amt(l.savings)}</span>{/if}
 							<span class="block">{amt(l.cashAdvance)}</span>
 							<span class="block">{amt(l.otherDeductions)}</span>
 						</Table.Cell>
@@ -122,6 +128,7 @@
 					<Table.Cell class="border-l border-dotted border-ink/20 text-right align-top text-sm leading-6 tabular-nums">
 						<span class="block">{amt(total.lateUndertime)}</span>
 						<span class="block">{amt(total.loanDeductions)}</span>
+						{#if showSavings}<span class="block">{amt(total.savings)}</span>{/if}
 						<span class="block">{amt(total.cashAdvance)}</span>
 						<span class="block">{amt(total.otherDeductions)}</span>
 					</Table.Cell>

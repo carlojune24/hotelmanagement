@@ -124,6 +124,21 @@
 			]
 		},
 		{
+			id: 'savings',
+			title: 'Savings',
+			intro: `The employee savings fund: a monthly amount taken from pay until each member reaches the target set under Settings → Savings fund.`,
+			items: [
+				[`Adding a member`, `Enter the monthly amount, the first month, anything saved before this system, and the date they signed the deduction consent. An employee can be a member once.`],
+				[`How it is deducted`, `Half in each cutoff on a twice-a-month run and all of it on a monthly run. It is taken last, after tax, contributions and loans, and prints on the payslip as Savings fund.`],
+				[`When pay cannot cover it`, `Only what is left is saved, and net pay never goes below zero. The missing part is not carried to the next payslip; reaching the target just takes longer.`],
+				[`Balance`, `Saved before this system + saved on locked or released payslips. Draft payslips do not count until locked.`],
+				[`Reaching the target`, `The last deduction is trimmed so savings land exactly on the target, then payroll stops. Raising the target starts it again.`],
+				[`"Would save past the target" when locking`, `Two cutoffs were drafted together, or the member or target changed after generating. Regenerate the batch, then lock it.`],
+				[`Stopping`, `Stop saving needs a reason and keeps their money in the fund. Resume starts deductions again.`],
+				[`Correcting an amount`, `Changing "Already saved" keeps the earlier figure on record. The first month is fixed once a locked payslip has saved for them.`]
+			]
+		},
+		{
 			id: 'bonuses',
 			title: 'Bonuses',
 			intro: `13th month and other bonuses are batches of their own, outside payroll. They do not appear on a payslip or change a run.`,
