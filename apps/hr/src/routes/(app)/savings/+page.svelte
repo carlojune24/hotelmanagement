@@ -221,7 +221,7 @@
 								{#if m.separated}
 									<p class="text-xs font-medium text-danger">
 										Has left{#if m.separationId}
-											· <a href="/separations/{m.separationId}" class="underline underline-offset-4">Open separation</a>{/if}
+											{' '}· <a href="/separations/{m.separationId}" class="underline underline-offset-4">Open separation</a>{/if}
 									</p>
 								{/if}
 							</Table.Cell>

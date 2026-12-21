@@ -170,11 +170,11 @@
 			<p class="text-sm text-ink-muted">
 				<a href="?year={data.firstShare}" class="underline underline-offset-4">Share {data.firstShare}</a> first. Years are shared in order.
 			</p>
-		{:else if cashShort}
+		{:else if data.drafts === 0 && cashShort}
 			<p class="text-sm font-medium text-danger tabular-nums">
 				The fund has {money(Math.max(0, data.cash))} in cash and needs {money(f.pool)}. Wait for loan payments to come in.
 			</p>
-		{:else}
+		{:else if data.drafts === 0}
 			<form method="POST" action="?/share" use:enhance={submit} class="flex flex-wrap items-end gap-3">
 				<input type="hidden" name="year" value={data.year} />
 				<input type="hidden" name="expected" value={data.stamp} />

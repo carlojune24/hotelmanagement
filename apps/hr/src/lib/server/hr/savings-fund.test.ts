@@ -367,6 +367,16 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 		await expect(F.shareYear(org, { year: 2024, paidOn: today, expected }, null)).rejects.toThrow(/2025 first/);
 	});
 
+	it('waits for every payroll of the year to be locked', async () => {
+		const [b] = await db.select().from(s.payrollBatches).where(eq(s.payrollBatches.id, batch));
+		const [r] = await db.select().from(s.payrollRuns).where(eq(s.payrollRuns.id, b!.runId));
+		await db.update(s.payrollBatches).set({ status: 'draft' }).where(eq(s.payrollBatches.id, batch));
+		await db.update(s.payrollRuns).set({ payDate: '2025-12-31' }).where(eq(s.payrollRuns.id, r!.id));
+		await expect(F.shareYear(org, { year: 2025, paidOn: today, expected: await stamp(2025) }, null)).rejects.toThrow(/still a draft/);
+		await db.update(s.payrollBatches).set({ status: b!.status }).where(eq(s.payrollBatches.id, batch));
+		await db.update(s.payrollRuns).set({ payDate: r!.payDate }).where(eq(s.payrollRuns.id, r!.id));
+	});
+
 	it('freezes the shares, pays them from cash, and cannot pay a year twice', async () => {
 		const before = await fund();
 		const input = { year: 2025, paidOn: today, expected: await stamp(2025) };

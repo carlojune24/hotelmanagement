@@ -436,6 +436,9 @@ export async function shareYear(organizationId: string, input: z.infer<typeof sh
 		if (!y || y.year !== input.year) {
 			throw new SavingsError(y ? `Share ${y.year} first.` : `There is nothing to share for ${input.year}.`);
 		}
+		if ((await draftPayrolls(organizationId, input.year)) > 0) {
+			throw new SavingsError(`A payroll of ${input.year} is still a draft, so its savings and interest are not counted. Lock it first.`);
+		}
 		if (shareStamp(y) !== input.expected) throw new SavingsError('The figures changed while this was open. Check the new shares and try again.');
 		if (y.pool > fund.cash) {
 			throw new SavingsError(`The shares need ${peso(y.pool)}, but the fund has ${peso(Math.max(0, fund.cash))} in cash. Wait for loan payments to come in.`);
