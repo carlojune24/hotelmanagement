@@ -406,7 +406,13 @@
 				
 			</div>
 			{#if open.statusNote}<p class="text-sm text-ink-muted">{STATUS_LABEL[open.status]}: {open.statusNote}</p>{/if}
-			{#if !open.remitted}
+			{#if open.fund}
+				<p class="text-sm text-ink-muted">
+					Lent by the savings fund. The balance includes interest still to come{#if !isClosed}; <span class="tabular-nums">{money(open.payoff)}</span>
+						pays it off today{/if}. Its terms are fixed, so manage it on the
+					<a href="/savings?state=loan" class="underline underline-offset-4">Savings</a> page.
+				</p>
+			{:else if !open.remitted}
 				<p class="text-sm text-ink-muted">A company loan — deducted from pay, not remitted to an agency.</p>
 			{/if}
 
@@ -584,6 +590,7 @@
 			</div>
 
 			{#if !isClosed}
+				{#if !open.fund}
 				<form method="POST" action="?/edit" use:enhance={submit} class="space-y-3 border-t border-dotted border-ink/20 pt-4">
 					<input type="hidden" name="loanId" value={open.id} />
 					<div class="grid grid-cols-2 gap-3">
@@ -638,6 +645,7 @@
 						<Button type="submit" variant="outline" disabled={busy}>Save changes</Button>
 					</Dialog.Footer>
 				</form>
+				{/if}
 
 				<form method="POST" action="?/status" use:enhance={submit} class="space-y-3 border-t border-dotted border-ink/20 pt-4">
 					<input type="hidden" name="loanId" value={open.id} />
@@ -651,8 +659,10 @@
 						{:else}
 							<Button type="submit" name="to" value="active" variant="gold" disabled={busy}>Resume deductions</Button>
 						{/if}
-						<Button type="submit" name="to" value="paid_off" variant="outline" disabled={busy}>Mark paid off</Button>
-						<Button type="submit" name="to" value="cancelled" variant="outline" disabled={busy}>Cancel loan</Button>
+						{#if !open.fund}<Button type="submit" name="to" value="paid_off" variant="outline" disabled={busy}>Mark paid off</Button>{/if}
+						{#if !open.fund || open.deducted + open.paidOutside === 0}
+							<Button type="submit" name="to" value="cancelled" variant="outline" disabled={busy}>Cancel loan</Button>
+						{/if}
 					</div>
 				</form>
 			{/if}

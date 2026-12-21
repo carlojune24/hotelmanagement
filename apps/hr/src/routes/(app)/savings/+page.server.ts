@@ -10,9 +10,7 @@ import {
 	editMember,
 	eligibleEmployees,
 	filterMembers,
-	getSavingsSettings,
 	listEntries,
-	listMembers,
 	memberEditSchema,
 	memberFormSchema,
 	memberState,
@@ -23,6 +21,10 @@ import {
 	setMemberStatus,
 	shortSavings
 } from '$lib/server/hr/savings';
+import { fundLoanSchema, getFund, lendFromFund, payOffFundLoan, payoffSchema } from '$lib/server/hr/savings-fund';
+import { LoanError, setLoanStatus } from '$lib/server/hr/loans';
+import { monthsAfter } from '$lib/savings-core';
+import { z } from 'zod';
 import type { Actions, PageServerLoad } from './$types';
 
 const TZ = 'Asia/Manila';
@@ -39,12 +41,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const size = Number(sp.get('size'));
 	const pageSize = PAGE_SIZES.includes(size) ? size : 10;
 
-	const [members, settings, people, savedThisYear] = await Promise.all([
-		listMembers(org.id),
-		getSavingsSettings(org.id),
+	const [fund, people, savedThisYear] = await Promise.all([
+		getFund(org.id),
 		eligibleEmployees(org.id),
 		savedInYear(org.id, today.slice(0, 4))
 	]);
+	const { members, settings } = fund;
 	const target = settings.targetCentavos;
 	const matches = filterMembers(members, { state, q, target });
 	const pageCount = Math.max(1, Math.ceil(matches.length / pageSize));
@@ -74,6 +76,28 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			opening: m.openingCentavos,
 			saved: m.savedCentavos,
 			balance: m.balanceCentavos,
+			estimated: m.estimatedCentavos,
+			owned: m.ownedCentavos,
+			owes: m.owesCentavos,
+			/** What the fund would lose if they left today and paid nothing more. */
+			uncovered: Math.max(0, m.owesCentavos - m.balanceCentavos),
+			canBorrow: m.canBorrow,
+			loan: m.loan
+				? {
+						id: m.loan.id,
+						paused: m.loan.status === 'paused',
+						received: m.loan.principalCentavos - m.loan.interestCentavos,
+						rateBps: m.loan.interestRateBps ?? 0,
+						payment: m.loan.amortizationCentavos,
+						total: m.loan.principalCentavos,
+						paid: m.loan.deductedCentavos + m.loan.paidOutsideCentavos,
+						interestToCome: m.loan.balanceCentavos - m.loan.payoffCentavos,
+						startPeriod: m.loan.startPeriod,
+						releasedOn: m.loan.releasedOn,
+						behind: m.loan.behindCentavos,
+						expectedEnd: m.loan.expectedEnd
+					}
+				: null,
 			reaches:
 				s === 'saving'
 					? reachMonth({
@@ -94,8 +118,19 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		entries,
 		people,
 		target,
+		rules: {
+			interestBps: settings.interestBps,
+			maxTermMonths: settings.maxTermMonths,
+			loanMultiple: settings.loanMultiple
+		},
+		nextMonth: monthsAfter(thisMonth, 1),
 		summary: {
-			fund: members.reduce((t, m) => t + m.balanceCentavos, 0),
+			fund: fund.savings + fund.earned,
+			savings: fund.savings,
+			earned: fund.earned,
+			cash: fund.cash,
+			lent: fund.lent,
+			borrowers: members.filter((m) => m.loan).length,
 			savedThisYear,
 			members: members.length,
 			complete: states.filter((s) => s === 'complete').length,
@@ -199,5 +234,77 @@ export const actions: Actions = {
 					? 'Saving stopped. Regenerate any draft payroll to apply it.'
 					: 'Saving resumed. Regenerate any draft payroll to apply it.'
 		};
+	},
+
+	lend: async ({ request, locals }) => {
+		requireCap(locals.user, locals.access, 'payroll:*');
+		const parsed = fundLoanSchema.safeParse(await fd(request));
+		if (!parsed.success) return fail(400, { error: parsed.error.issues[0]?.message ?? 'Check the loan details.' });
+		try {
+			const org = await getOrganization();
+			const { loan, amount } = await lendFromFund(org.id, parsed.data, locals.user!.id);
+			await writeAudit({
+				actor: locals.user,
+				action: 'savings.loan_release',
+				entityType: 'employee_loan',
+				entityId: loan.id,
+				after: {
+					employeeId: loan.employeeId,
+					amountCentavos: amount,
+					interestCentavos: loan.interestCentavos,
+					interestRateBps: loan.interestRateBps,
+					amortizationCentavos: loan.amortizationCentavos,
+					startPeriod: loan.startPeriod
+				}
+			});
+		} catch (e) {
+			if (e instanceof SavingsError) return fail(400, { error: e.message });
+			throw e;
+		}
+		return { ok: 'Loan recorded. Print the agreement for signing, and regenerate any draft payroll it should be deducted from.' };
+	},
+
+	payoff: async ({ request, locals }) => {
+		requireCap(locals.user, locals.access, 'payroll:*');
+		const parsed = payoffSchema.safeParse(await fd(request));
+		if (!parsed.success) return fail(400, { error: parsed.error.issues[0]?.message ?? 'Check the payment.' });
+		try {
+			const org = await getOrganization();
+			const { loan, payment } = await payOffFundLoan(org.id, parsed.data, locals.user!.id);
+			await writeAudit({
+				actor: locals.user,
+				action: 'savings.loan_payoff',
+				entityType: 'employee_loan',
+				entityId: loan.id,
+				after: { paidOn: payment.paidOn, amountCentavos: payment.amountCentavos }
+			});
+		} catch (e) {
+			if (e instanceof SavingsError || e instanceof LoanError) return fail(400, { error: e.message });
+			throw e;
+		}
+		return { ok: 'Loan paid off. Regenerate any draft payroll so it is not deducted again.' };
+	},
+
+	cancelLoan: async ({ request, locals }) => {
+		requireCap(locals.user, locals.access, 'payroll:*');
+		const parsed = z
+			.object({ loanId: z.string().uuid(), note: z.string().trim().min(3, 'Say why it is cancelled.').max(500) })
+			.safeParse(await fd(request));
+		if (!parsed.success) return fail(400, { error: parsed.error.issues[0]?.message ?? 'Say why it is cancelled.' });
+		try {
+			const org = await getOrganization();
+			const loan = await setLoanStatus(org.id, { ...parsed.data, to: 'cancelled' });
+			await writeAudit({
+				actor: locals.user,
+				action: 'loan.cancelled',
+				entityType: 'employee_loan',
+				entityId: loan.id,
+				after: { status: loan.status, note: parsed.data.note }
+			});
+		} catch (e) {
+			if (e instanceof LoanError) return fail(400, { error: e.message });
+			throw e;
+		}
+		return { ok: 'Loan cancelled. The money is back in the fund.' };
 	}
 };

@@ -27,7 +27,7 @@ import { effectiveCalendar } from './calendar';
 import { getHandoff } from './dtr-submissions';
 import { appliesToCutoff, bucketsOf, type LinePayItem } from '$lib/pay-items-core';
 import { costCenterNames } from './cost-centers';
-import { allocate, byPriority, closeSettledLoans, loansDueFor, reopenSettledLoans, type LoanDue } from './loans';
+import { allocate, byPriority, closeSettledLoans, loansDueFor, overpaidFundLoans, reopenSettledLoans, type LoanDue } from './loans';
 import { parseNightDiff } from './night-diff';
 import { overTarget, savingsDueFor, type SavingDue } from './savings';
 import { historiesFor, payTermsFor, type PayTerms } from './salary';
@@ -793,6 +793,10 @@ export async function lockBatch(batchId: string, userId: string | null) {
 		throw new PayrollError('Confirm the statutory rates for this period before locking.');
 	}
 	if (!row.batch.generatedAt) throw new PayrollError('Generate the payroll before locking it.');
+	const overpaid = await overpaidFundLoans(batchId);
+	if (overpaid.length) {
+		throw new PayrollError(`This payroll would take more than the savings fund loan still owed by ${overpaid.join('; ')}. Regenerate it, then lock.`);
+	}
 	const over = await overTarget(batchId, row.run.organizationId);
 	if (over.length) {
 		throw new PayrollError(`This payroll would save past the savings target for ${over.join('; ')}. Regenerate it, then lock.`);

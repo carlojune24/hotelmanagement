@@ -350,7 +350,7 @@ export const actions: Actions = {
 	saveSavings: async ({ request, locals }) => {
 		requireCap(locals.user, locals.access, 'payroll:*');
 		const parsed = savingsSettingsForm.safeParse(await fd(request));
-		if (!parsed.success) return fail(400, { error: parsed.error.issues[0]?.message ?? 'Check the target.' });
+		if (!parsed.success) return fail(400, { error: parsed.error.issues[0]?.message ?? 'Check the fund rules.' });
 		const org = await getOrganization();
 		const before = await getSavingsSettings(org.id);
 		const after = await saveSavingsSettings(org.id, parsed.data);
@@ -362,7 +362,7 @@ export const actions: Actions = {
 			before,
 			after
 		});
-		return { ok: 'Savings target saved. Regenerate any draft payroll to apply it.' };
+		return { ok: 'Fund rules saved. Regenerate any draft payroll to apply a new target.' };
 	},
 
 	saveRemittance: async ({ request, locals }) => {

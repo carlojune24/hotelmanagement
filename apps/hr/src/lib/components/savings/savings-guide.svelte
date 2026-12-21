@@ -37,6 +37,17 @@
 				<dd class="text-ink-muted">Locked and released payslips, plus what was saved before this system. A draft does not count.</dd>
 			</div>
 			<div>
+				<dt class="font-medium">Est. earnings</dt>
+				<dd class="text-ink-muted">
+					Each member's part of the interest borrowers have paid. Saving more, or for longer, earns more. It can still change
+					until a year is shared out.
+				</dd>
+			</div>
+			<div>
+				<dt class="font-medium">Owes</dt>
+				<dd class="text-ink-muted">What pays off the loan today. Interest for the months still ahead is not included.</dd>
+			</div>
+			<div>
 				<dt class="font-medium">Stopping</dt>
 				<dd class="text-ink-muted">Stop a member to pause their deductions. Their money stays in the fund until you resume.</dd>
 			</div>

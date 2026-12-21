@@ -239,6 +239,13 @@
       "when": 1797839177306,
       "tag": "0033_savings_fund",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797839995699,
+      "tag": "0034_savings_fund_loans",
+      "breakpoints": true
     }
   ]
 }

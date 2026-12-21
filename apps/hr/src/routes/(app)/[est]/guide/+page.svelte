@@ -134,6 +134,12 @@
 				[`Balance`, `Saved before this system + saved on locked or released payslips. Draft payslips do not count until locked.`],
 				[`Reaching the target`, `The last deduction is trimmed so savings land exactly on the target, then payroll stops. Raising the target starts it again.`],
 				[`"Would save past the target" when locking`, `Two cutoffs were drafted together, or the member or target changed after generating. Regenerate the batch, then lock it.`],
+				[`Loans from the fund`, `Open a member and enter the amount. They can borrow the lowest of: a multiple of their own savings, the largest loan allowed, and the cash the fund has. One open loan at a time.`],
+				[`Interest`, `Charged each month on what is still owed, at the rate in Settings on the day it was released. Changing the rate later does not touch loans already released. A skipped or short month adds no extra interest.`],
+				[`Loan payment`, `The same as their monthly savings, or more when that would take longer than the longest term. It is deducted after all other loans and before savings.`],
+				[`Paying off early`, `Record payoff on the Savings page takes only what is owed today, so interest for the months ahead is dropped. Smaller extra payments are recorded on the Loans page.`],
+				[`Total fund`, `Members' savings + interest earned, which always equals cash to lend + what is lent out. Compare the cash with the bank account.`],
+				[`Estimated earnings`, `The interest earned in a year, split by each member's month-end savings added up over that year. An estimate until yearly sharing is built.`],
 				[`Stopping`, `Stop saving needs a reason and keeps their money in the fund. Resume starts deductions again.`],
 				[`Correcting an amount`, `Changing "Already saved" keeps the earlier figure on record. The first month is fixed once a locked payslip has saved for them.`]
 			]

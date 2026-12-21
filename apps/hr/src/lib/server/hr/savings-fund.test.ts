@@ -1,0 +1,289 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+	FUND_KIND,
+	borrowLimit,
+	interestEarned,
+	loanTerms,
+	payoffAmount,
+	repaymentSchedule,
+	sharePool,
+	type FundLoanFigures
+} from '$lib/savings-core';
+import { cleanupTestEstablishments, cleanupTestOrg, createTestOrg, createTestStaff } from './test-helpers';
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+
+describe('fund loan maths', () => {
+	it('charges interest on what is still owed', () => {
+		const rows = repaymentSchedule(5_000_000, 100, 250_000)!;
+		expect(rows).toHaveLength(23);
+		expect(sum(rows.map((r) => r.interest))).toBe(606_740);
+		expect(rows.at(-1)!.balance).toBe(0);
+		expect(sum(rows.map((r) => r.payment))).toBe(5_606_740);
+	});
+
+	it('knows a payment that only covers the interest never ends', () => {
+		expect(repaymentSchedule(5_000_000, 200, 100_000)).toBeNull();
+	});
+
+	it('pays at least the contribution, and enough to finish within the longest term', () => {
+		const raised = loanTerms({ amount: 5_000_000, rateBps: 100, contribution: 100_000, maxTermMonths: 24 });
+		expect(raised.payment).toBeGreaterThan(100_000);
+		expect(raised.months).toBe(24);
+		const matched = loanTerms({ amount: 1_000_000, rateBps: 100, contribution: 100_000, maxTermMonths: 24 });
+		expect(matched).toMatchObject({ payment: 100_000, months: 11 });
+		const small = loanTerms({ amount: 50_000, rateBps: 100, contribution: 100_000, maxTermMonths: 24 });
+		expect(small).toMatchObject({ payment: 50_500, months: 1, interest: 500, total: 50_500 });
+		expect(loanTerms({ amount: 100_000, rateBps: 0, contribution: 1, maxTermMonths: 3 })).toMatchObject({ months: 3, interest: 0, total: 100_000 });
+	});
+
+	it('always finishes within the term, and the parts always add up', () => {
+		for (const amount of [100, 12_345, 777_777, 5_000_000])
+			for (const rateBps of [0, 1, 50, 100, 333, 1_000])
+				for (const maxTermMonths of [1, 7, 24, 120]) {
+					const t = loanTerms({ amount, rateBps, contribution: 1, maxTermMonths });
+					expect(t.months).toBeLessThanOrEqual(maxTermMonths);
+					expect(t.total).toBe(amount + t.interest);
+				}
+	});
+
+	it('earns interest as it is paid and drops the rest on an early payoff', () => {
+		const t = loanTerms({ amount: 1_000_000, rateBps: 100, contribution: 100_000, maxTermMonths: 24 });
+		const loan: FundLoanFigures = { principalCentavos: t.total, interestCentavos: t.interest, interestRateBps: 100, amortizationCentavos: t.payment };
+		expect(interestEarned(loan, 0)).toBe(0);
+		expect(payoffAmount(loan, 0)).toBe(1_000_000);
+		expect(interestEarned(loan, 50_000)).toBe(10_000); // half a payment covers the month's interest first
+		expect(interestEarned(loan, 100_000)).toBe(10_000);
+		expect(payoffAmount(loan, 100_000)).toBe(910_000);
+		expect(interestEarned(loan, t.total)).toBe(t.interest);
+		expect(payoffAmount(loan, t.total)).toBe(0);
+	});
+
+	it('names the rule that limits a loan', () => {
+		const base = { savings: 500_000, multiple: 3, maxLoan: 5_000_000, cash: 9_000_000 };
+		expect(borrowLimit(base)).toEqual({ limit: 1_500_000, by: 'savings' });
+		expect(borrowLimit({ ...base, savings: 5_000_000 })).toEqual({ limit: 5_000_000, by: 'max' });
+		expect(borrowLimit({ ...base, cash: -5 })).toEqual({ limit: 0, by: 'cash' });
+	});
+
+	it('shares by savings and time, to the centavo', () => {
+		expect(sharePool(1_000_000, [60_000_000, 30_000_000, 7_800_000])).toEqual([613_497, 306_748, 79_755]);
+		expect(sharePool(100, [1, 1, 1])).toEqual([34, 33, 33]);
+		expect(sharePool(100, [0, 0])).toEqual([0, 0]);
+		expect(sum(sharePool(99_999_999, [59_999_999_999, 12_345_678_901, 7]))).toBe(99_999_999);
+	});
+});
+
+const hasDb = Boolean(process.env.DATABASE_URL) || (await hasEnvFile());
+async function hasEnvFile(): Promise<boolean> {
+	try {
+		const { env } = await import('$env/dynamic/private');
+		return Boolean(env.DATABASE_URL);
+	} catch {
+		return false;
+	}
+}
+
+describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
+	const { db } = await import('$lib/server/db/index');
+	const s = await import('$lib/server/db/schema/index');
+	const { mintRef } = await import('$lib/server/ids');
+	const { eq, inArray } = await import('drizzle-orm');
+	const { businessDateFor } = await import('$lib/server/time');
+	const P = await import('./payroll');
+	const L = await import('./loans');
+	const S = await import('./savings');
+	const F = await import('./savings-fund');
+
+	const today = businessDateFor('Asia/Manila');
+	const april = { releasedOn: '2026-04-01', startPeriod: '2026-04' };
+	let org = '';
+	let est = '';
+	let ana = '';
+	let ben = '';
+	let anaMember = '';
+	let benMember = '';
+	let loanId = '';
+	let batch = '';
+	const runIds: string[] = [];
+
+	/** The rule that must hold after every step: what the fund is made of equals where it is. */
+	const fund = async () => {
+		const f = await F.getFund(org);
+		expect(f.savings + f.earned).toBe(f.cash + f.lent);
+		expect(sum(f.members.map((m) => m.estimatedCentavos))).toBe(f.earned);
+		expect(sum(f.members.map((m) => m.ownedCentavos))).toBe(f.savings + f.earned);
+		return f;
+	};
+	const member = async (id: string) => (await fund()).members.find((m) => m.id === id)!;
+	const total = (amount: number, contribution: number) =>
+		loanTerms({ amount: amount * 100, rateBps: 100, contribution: contribution * 100, maxTermMonths: 24 }).total;
+	const lend = (memberId: string, amount: number, contribution: number) =>
+		F.lendFromFund(org, { memberId, amount, ...april, expectedTotal: total(amount, contribution) }, null);
+	const dtr = async (employeeId: string, date: string) => {
+		const [row] = await db
+			.insert(s.schedules)
+			.values({ establishmentId: est, employeeId, date, isRestDay: false, startTime: '08:00', endTime: '17:00', breakMinutes: 60 })
+			.returning({ id: s.schedules.id });
+		await db.insert(s.dtrEntries).values({
+			establishmentId: est,
+			employeeId,
+			scheduleId: row!.id,
+			date,
+			timeIn: new Date(`${date}T00:00:00Z`),
+			timeOut: new Date(`${date}T08:00:00Z`),
+			workedMinutes: 480,
+			source: 'manual'
+		});
+	};
+	const anaLine = async () => (await P.listBatchLines(batch)).find((l) => l.employeeId === ana)!;
+
+	beforeAll(async () => {
+		org = await createTestOrg();
+		await P.saveDayFactor(org, 313);
+		await L.listLoanTypes(org);
+		const [e] = await db
+			.insert(s.establishments)
+			.values({ organizationId: org, kind: 'business', slug: `fundtest-${Math.random().toString(36).slice(2, 10)}`, name: 'Fund test', orgRef: mintRef('org') })
+			.returning({ id: s.establishments.id });
+		est = e!.id;
+		ana = await createTestStaff(est, { employeeNo: 'FD1', firstName: 'Ana' });
+		ben = await createTestStaff(est, { employeeNo: 'FD2', firstName: 'Ben' });
+		await dtr(ana, '2026-04-02');
+		await db.insert(s.dtrSubmissions).values({ establishmentId: est, cutoffStart: '2026-04-01', cutoffEnd: '2026-04-30', status: 'received' });
+		const base = { startPeriod: '2026-04', consentOn: '2026-03-15' };
+		anaMember = (await S.addMember(org, { ...base, employeeId: ana, monthly: 100, opening: 1_000 }, null)).member.id;
+		benMember = (await S.addMember(org, { ...base, employeeId: ben, monthly: 200, opening: 3_000 }, null)).member.id;
+	});
+	afterAll(async () => {
+		for (const id of runIds) await db.delete(s.payrollRuns).where(eq(s.payrollRuns.id, id));
+		const loans = await db.select({ id: s.employeeLoans.id }).from(s.employeeLoans).where(inArray(s.employeeLoans.employeeId, [ana, ben]));
+		if (loans.length) await db.delete(s.employeeLoanPayments).where(inArray(s.employeeLoanPayments.loanId, loans.map((l) => l.id)));
+		await db.delete(s.employeeLoans).where(inArray(s.employeeLoans.employeeId, [ana, ben]));
+		await db.delete(s.savingsEntries).where(inArray(s.savingsEntries.memberId, [anaMember, benMember]));
+		await db.delete(s.savingsMembers).where(eq(s.savingsMembers.organizationId, org));
+		await cleanupTestEstablishments([est]);
+		await cleanupTestOrg(org);
+	});
+
+	it('refuses a loan over the limit, with changed terms, or with impossible dates', async () => {
+		await expect(lend(anaMember, 3_000.01, 100)).rejects.toThrow(/₱3,000.00, which is 3 times their savings/);
+		await expect(F.lendFromFund(org, { memberId: anaMember, amount: 500, ...april, expectedTotal: 1 }, null)).rejects.toThrow(/changed/);
+		const input = { memberId: anaMember, amount: 500, expectedTotal: total(500, 100) };
+		await expect(F.lendFromFund(org, { ...input, releasedOn: '2026-04-01', startPeriod: '2026-03' }, null)).rejects.toThrow(/before the money/);
+		await expect(F.lendFromFund(org, { ...input, releasedOn: '2999-01-01', startPeriod: '2999-01' }, null)).rejects.toThrow(/future/);
+		await expect(F.lendFromFund('00000000-0000-4000-8000-000000000001', { ...input, ...april }, null)).rejects.toThrow();
+	});
+
+	it('lends to only one of two people asking for the same cash at once', async () => {
+		// ₱4,000 of cash: ₱2,500 for each is within their own limits but not both.
+		const results = await Promise.allSettled([lend(anaMember, 2_500, 100), lend(benMember, 2_500, 200)]);
+		expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+		expect(String((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/cash the fund has/);
+		expect(await fund()).toMatchObject({ savings: 400_000, earned: 0, lent: 250_000, cash: 150_000 });
+		const won = (results.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<Awaited<ReturnType<typeof lend>>>).value.loan;
+		await L.setLoanStatus(org, { loanId: won.id, to: 'cancelled', note: 'Never released' });
+		expect(await fund()).toMatchObject({ lent: 0, cash: 400_000 });
+	});
+
+	it('records the loan with its interest and keeps one open loan per member', async () => {
+		const { loan } = await lend(anaMember, 1_000, 100);
+		loanId = loan.id;
+		expect(loan).toMatchObject({ kind: FUND_KIND, interestRateBps: 100, amortizationCentavos: 10_000 });
+		expect(loan.principalCentavos - loan.interestCentavos).toBe(100_000);
+		await expect(lend(anaMember, 100, 100)).rejects.toThrow(/open loan/);
+		const m = await member(anaMember);
+		expect(m).toMatchObject({ owesCentavos: 100_000, canBorrow: { limit: 0 } });
+	});
+
+	it('keeps its terms fixed and out of the ordinary loan forms', async () => {
+		await expect(
+			L.createLoan(org, { employeeId: ben, kind: FUND_KIND, principal: 100, amortization: 10, startPeriod: '2026-04' }, null)
+		).rejects.toThrow(/Savings page/);
+		await expect(L.editLoan(org, { loanId, amortization: 1 })).rejects.toThrow(/fixed/);
+		await expect(L.setLoanStatus(org, { loanId, to: 'paid_off', note: 'x' })).rejects.toThrow(/money received/);
+		const type = (await L.listLoanTypes(org)).find((t) => t.key === FUND_KIND)!;
+		await expect(L.updateLoanType(org, type.id, { name: type.name, remitTo: 'sss', active: true })).rejects.toThrow(/Only its name/);
+		// A new rate is for new loans.
+		await S.saveSavingsSettings(org, { target: 50_000, interest: 2, maxLoan: 50_000, multiple: 3, maxTerm: 24 });
+		expect((await L.listLoans(org, { id: loanId }))[0]!.interestRateBps).toBe(100);
+		await S.saveSavingsSettings(org, { target: 50_000, interest: 1, maxLoan: 50_000, multiple: 3, maxTerm: 24 });
+	});
+
+	it('is deducted after a company loan and before savings, and earns only once locked', async () => {
+		const company = await L.createLoan(org, { employeeId: ana, kind: 'company', principal: 1_000, amortization: 20, startPeriod: '2026-04' }, null);
+		const run = await P.createRun(org, { cutoffStart: '2026-04-01', cutoffEnd: '2026-04-15', payDate: '2026-04-20', frequency: 'semi_monthly' }, null);
+		runIds.push(run.id);
+		await P.acknowledgeRates(run.id, null);
+		batch = (await P.getRun(run.id)).batches.find((b) => b.establishmentId === est)!.id;
+		await P.generateBatch(batch);
+		const detail = (await anaLine()).detail as { loans: Array<{ kind: string; deducted: number }>; savings: { deducted: number } };
+		expect(detail.loans.map((l) => [l.kind, l.deducted])).toEqual([
+			['company', 1_000],
+			[FUND_KIND, 5_000]
+		]);
+		expect(detail.savings.deducted).toBe(5_000);
+		expect((await fund()).earned).toBe(0);
+		await P.lockBatch(batch, null);
+		// First month's interest is ₱10; half a payment covers it.
+		expect(await fund()).toMatchObject({ savings: 405_000, earned: 1_000, lent: 96_000, cash: 310_000 });
+		await L.setLoanStatus(org, { loanId: company.id, to: 'cancelled', note: 'Test over' });
+	});
+
+	it('shares the interest by savings and time', async () => {
+		const f = await fund();
+		const [a, b] = [anaMember, benMember].map((id) => f.members.find((m) => m.id === id)!);
+		// ₱1,050 against ₱3,000 for the same months.
+		expect(a!.estimatedCentavos).toBe(259);
+		expect(b!.estimatedCentavos).toBe(741);
+	});
+
+	it('refuses to lock a draft that would take more than is owed after a payoff', async () => {
+		await P.unlockBatch(batch);
+		expect((await member(anaMember)).owesCentavos).toBe(100_000);
+		await F.payOffFundLoan(org, { loanId, paidOn: today, expected: 100_000 }, null);
+		await expect(P.lockBatch(batch, null)).rejects.toThrow(/more than the savings fund loan/);
+		const loan = (await L.listLoans(org, { id: loanId }))[0]!;
+		expect(loan).toMatchObject({ status: 'paid_off', principalCentavos: 100_000, interestCentavos: 0, balanceCentavos: 0 });
+		expect(await fund()).toMatchObject({ earned: 0, lent: 0, cash: 400_000 });
+	});
+
+	it('brings the full schedule back when the payoff is voided', async () => {
+		const [payment] = await L.listPayments(loanId);
+		await L.voidPayment(org, { paymentId: payment!.id, reason: 'Cheque bounced' }, null);
+		const loan = (await L.listLoans(org, { id: loanId }))[0]!;
+		expect(loan).toMatchObject({ status: 'active', principalCentavos: total(1_000, 100), payoffCentavos: 100_000 });
+		await P.generateBatch(batch);
+		await P.lockBatch(batch, null);
+		expect(await fund()).toMatchObject({ earned: 1_000, lent: 96_000 });
+	});
+
+	it('takes a part payment, never more than the payoff, and refuses a stale payoff', async () => {
+		await expect(L.addPayment(org, { loanId, paidOn: today, amount: 960.01 }, null)).rejects.toThrow(/₱960.00 pays off/);
+		await L.addPayment(org, { loanId, paidOn: today, amount: 50 }, null); // the rest of month one
+		await expect(F.payOffFundLoan(org, { loanId, paidOn: today, expected: 96_000 }, null)).rejects.toThrow(/balance changed/);
+		expect((await member(anaMember)).owesCentavos).toBe(91_000);
+		await expect(L.setLoanStatus(org, { loanId, to: 'cancelled', note: 'no' })).rejects.toThrow(/already paid/);
+		await F.payOffFundLoan(org, { loanId, paidOn: today, expected: 91_000 }, null);
+		expect(await fund()).toMatchObject({ earned: 1_000, lent: 0, cash: 406_000 });
+		// They can borrow again.
+		expect((await member(anaMember)).canBorrow.limit).toBe(315_000);
+	});
+
+	it('keeps the books straight when an old payslip is unlocked after the payoff', async () => {
+		await P.unlockBatch(batch);
+		expect((await L.listLoans(org, { id: loanId }))[0]).toMatchObject({ status: 'active', balanceCentavos: 5_000, payoffCentavos: 5_000 });
+		await fund();
+		await P.generateBatch(batch);
+		await P.lockBatch(batch, null);
+		expect((await L.listLoans(org, { id: loanId }))[0]).toMatchObject({ status: 'paid_off', balanceCentavos: 0 });
+		expect(await fund()).toMatchObject({ earned: 1_000, lent: 0 });
+	});
+
+	it('shares each year on its own, including a payment dated before anyone saved', async () => {
+		const { loan } = await lend(benMember, 1_000, 200);
+		await L.addPayment(org, { loanId: loan.id, paidOn: '2025-12-31', amount: 200 }, null); // ₱10 interest
+		await L.addPayment(org, { loanId: loan.id, paidOn: '2026-05-10', amount: 200 }, null); // ₱8.10 interest
+		expect((await fund()).earned).toBe(1_000 + 1_000 + 810);
+	});
+});

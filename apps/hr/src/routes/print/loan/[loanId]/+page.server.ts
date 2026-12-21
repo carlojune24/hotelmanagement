@@ -57,6 +57,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			kindLabel: types.find((t) => t.key === loan.kind)?.name ?? loan.kind,
 			referenceNo: loan.referenceNo,
 			principal: loan.principalCentavos,
+			/** Set on a savings-fund loan only. */
+			interest: loan.interestRateBps === null ? null : loan.interestCentavos,
 			amortization: loan.amortizationCentavos,
 			alreadyPaid: loan.alreadyPaidCentavos,
 			startPeriod: loan.startPeriod,

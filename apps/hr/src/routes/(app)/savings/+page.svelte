@@ -7,6 +7,7 @@
 	import PrinterIcon from '@lucide/svelte/icons/printer';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { money } from '$lib/components/payroll/money';
+	import FundLoan from '$lib/components/savings/fund-loan.svelte';
 	import SavingsGuide from '$lib/components/savings/savings-guide.svelte';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -22,6 +23,7 @@
 	type Filter = PageData['params']['state'];
 	const FILTERS: Array<{ key: Filter; label: string }> = [
 		{ key: 'all', label: 'All' },
+		{ key: 'loan', label: 'With loan' },
 		{ key: 'saving', label: 'Saving' },
 		{ key: 'complete', label: 'Complete' },
 		{ key: 'stopped', label: 'Stopped' }
@@ -92,6 +94,13 @@
 
 <svelte:head><title>Savings · HR</title></svelte:head>
 
+{#snippet line(label: string, amount: number)}
+	<div class="flex justify-between gap-4 border-b border-dotted border-ink/20 py-1 last:border-0">
+		<dt class="text-ink-muted">{label}</dt>
+		<dd class="font-medium tabular-nums {amount < 0 ? 'text-danger' : ''}">{money(amount)}</dd>
+	</div>
+{/snippet}
+
 {#snippet bar(balance: number)}
 	<div class="h-1.5 w-full rounded-full bg-ink/10" aria-hidden="true">
 		<div class="h-1.5 rounded-full bg-gold-deep" style="width: {percent(balance)}%"></div>
@@ -104,7 +113,7 @@
 			<h1 class="text-5xl font-light tracking-tight">Savings</h1>
 			<p class="mt-2 max-w-2xl text-sm text-ink-muted">
 				The employee savings fund. Each member's monthly amount is taken when you generate payroll, half in each cutoff,
-				until they have saved {money(data.target)}.
+				until they have saved {money(data.target)}. Members can borrow from the fund and share the interest it earns.
 			</p>
 		</div>
 		<SavingsGuide target={data.target} />
@@ -120,24 +129,35 @@
 				<Button variant="gold" onclick={startAdding}><PlusIcon /> Add member</Button>
 			</div>
 		{:else}
-			<dl class="flex flex-wrap items-end gap-x-10 gap-y-4">
-				<div class="mr-auto">
-					<dt class="text-sm text-ink-muted">Total fund</dt>
-					<dd class="font-display text-4xl font-light tabular-nums">{money(data.summary.fund)}</dd>
+			<div class="grid gap-x-10 gap-y-5 md:grid-cols-[auto_1fr_1fr] md:items-end">
+				<div>
+					<h2 class="text-sm text-ink-muted">Total fund</h2>
+					<p class="font-display text-4xl font-light tabular-nums">{money(data.summary.fund)}</p>
+					<p class="mt-1 text-sm text-ink-muted tabular-nums">
+						{data.summary.members} member{data.summary.members === 1 ? '' : 's'}, {data.summary.complete} at the target
+					</p>
 				</div>
 				<div>
-					<dt class="text-sm text-ink-muted">Saved this year</dt>
-					<dd class="text-lg font-medium tabular-nums">{money(data.summary.savedThisYear)}</dd>
+					<h3 class="mb-1 text-sm font-medium">What it is made of</h3>
+					<dl class="text-sm">
+						{@render line("Members' savings", data.summary.savings)}
+						{@render line('Interest earned', data.summary.earned)}
+					</dl>
 				</div>
 				<div>
-					<dt class="text-sm text-ink-muted">Members</dt>
-					<dd class="text-lg font-medium tabular-nums">{data.summary.members}</dd>
+					<h3 class="mb-1 text-sm font-medium">Where it is</h3>
+					<dl class="text-sm">
+						{@render line('Cash to lend', data.summary.cash)}
+						{@render line(`Lent to ${data.summary.borrowers} member${data.summary.borrowers === 1 ? '' : 's'}`, data.summary.lent)}
+					</dl>
 				</div>
-				<div>
-					<dt class="text-sm text-ink-muted">Reached the target</dt>
-					<dd class="text-lg font-medium tabular-nums">{data.summary.complete}</dd>
-				</div>
-			</dl>
+			</div>
+			{#if data.summary.cash < 0}
+				<p class="rounded-lg border border-dashed border-danger/50 px-4 py-2 text-sm">
+					The fund has lent more than it holds, because savings were unlocked or corrected after a loan was released. Lock the
+					payroll again or check the corrected amounts.
+				</p>
+			{/if}
 			{#if data.summary.leftCount > 0}
 				<p class="rounded-lg border border-dashed border-danger/50 px-4 py-2 text-sm">
 					{data.summary.leftCount} member{data.summary.leftCount === 1 ? ' has' : 's have'} left the company with {money(
@@ -180,9 +200,10 @@
 				<Table.Header>
 					<Table.Row class="hover:bg-transparent">
 						<Table.Head>Member</Table.Head>
-						<Table.Head class="text-right">Per month</Table.Head>
-						<Table.Head class="min-w-52">Savings</Table.Head>
-						<Table.Head>Reaches target</Table.Head>
+						<Table.Head class="min-w-44">Savings</Table.Head>
+						<Table.Head class="text-right">Est. earnings</Table.Head>
+						<Table.Head class="text-right">Total owned</Table.Head>
+						<Table.Head class="text-right">Owes</Table.Head>
 						<Table.Head>Status</Table.Head>
 						<Table.Head class="w-24"><span class="sr-only">Actions</span></Table.Head>
 					</Table.Row>
@@ -200,7 +221,6 @@
 									</p>
 								{/if}
 							</Table.Cell>
-							<Table.Cell class="text-right tabular-nums">{money(m.monthly)}</Table.Cell>
 							<Table.Cell>
 								<p class="mb-1.5 tabular-nums">
 									<span class="font-medium">{money(m.balance)}</span>
@@ -213,7 +233,18 @@
 									</p>
 								{/if}
 							</Table.Cell>
-							<Table.Cell class="tabular-nums">{m.reaches ? monthLabel(m.reaches) : '–'}</Table.Cell>
+							<Table.Cell class="text-right tabular-nums">{m.estimated > 0 ? money(m.estimated) : '–'}</Table.Cell>
+							<Table.Cell class="text-right font-medium tabular-nums">{money(m.owned)}</Table.Cell>
+							<Table.Cell class="text-right tabular-nums">
+								{#if m.loan}
+									<p class="font-medium">{money(m.owes)}</p>
+									<p class="text-xs text-ink-muted">
+										{#if m.loan.paused}Paused{:else}{money(m.loan.payment)} a month{#if m.loan.expectedEnd}, ends {monthLabel(m.loan.expectedEnd)}{/if}{/if}
+									</p>
+									{#if m.loan.behind > 0}<p class="text-xs font-medium text-danger">Behind {money(m.loan.behind)}</p>{/if}
+									{#if m.uncovered > 0}<p class="text-xs text-danger">{money(m.uncovered)} not covered by savings</p>{/if}
+								{:else}–{/if}
+							</Table.Cell>
 							<Table.Cell>
 								<Badge variant={STATE[m.state].variant}>
 									{#if m.state === 'complete'}<CheckIcon />{:else}<span class="size-1.5 rounded-full bg-current opacity-70"></span>{/if}
@@ -226,7 +257,9 @@
 						</Table.Row>
 					{:else}
 						<Table.Row class="hover:bg-transparent">
-							<Table.Cell colspan={6} class="py-10 text-center text-ink-muted">No members match.</Table.Cell>
+							<Table.Cell colspan={7} class="py-10 text-center text-ink-muted">
+								{data.params.state === 'loan' && !data.params.q ? 'Nobody owes the fund.' : 'No members match.'}
+							</Table.Cell>
 						</Table.Row>
 					{/each}
 				</Table.Body>
@@ -352,8 +385,17 @@
 					</p>
 				</div>
 
+				<dl class="text-sm">
+					{@render line('Estimated earnings, not final until the year is shared out', open.estimated)}
+					{@render line('Total owned', open.owned)}
+				</dl>
+
+				{#key open.id + (open.loan?.id ?? '')}
+					<FundLoan member={open} rules={data.rules} today={data.today} nextMonth={data.nextMonth} {busy} {submit} />
+				{/key}
+
 				<div class="space-y-1.5">
-					<h3 class="text-sm font-medium">From payroll</h3>
+					<h3 class="text-sm font-medium">Savings from payroll</h3>
 					{#if data.history.length === 0}
 						<p class="text-sm text-ink-muted">Not on any payslip yet.</p>
 					{:else}
@@ -390,6 +432,7 @@
 				{/if}
 
 				<form method="POST" action="?/edit" use:enhance={submit} class="space-y-4 border-t border-dotted border-ink/20 pt-5">
+					<h3 class="text-sm font-medium">Savings details</h3>
 					<input type="hidden" name="memberId" value={open.id} />
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="space-y-1.5">

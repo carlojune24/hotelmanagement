@@ -281,7 +281,7 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      that day's rate; contributions use the rate on the cutoff's last day. A change of *pay basis* inside a cutoff
      starts with the next cutoff. Locked payslips never change; the payslip print states the split. Future-dated
      raises are kept and take effect on their date.
-   - **Savings Fund (approved 2026-12-21; phase 1 built, migration `0033`; phases 2–4 not started).** Members save through payroll up to a target and can
+   - **Savings Fund (approved 2026-12-21; phases 1–2 built, migrations `0033`–`0034`; phases 3–4 not started).** Members save through payroll up to a target and can
      borrow from the fund. Fund rules are Main HR's under **Settings**; starting values: interest 1% a month, target
      ₱50,000, maximum loan ₱50,000, loan multiple 3× savings, maximum term 24 months. The monthly contribution is per member.
      - **Interest** is on the remaining balance. The rate is copied onto the loan at release, so a change affects new
@@ -300,8 +300,13 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
        (its own `savings` key, taken after loans), Settings → Savings fund (target only; the loan rules arrive with
        phase 2, where they first do something), guide text. Locking refuses a batch that would pass the target.
        Until phase 4, savings of someone who left are flagged on `/savings` but cannot be paid out in the app.
-     - **Shown from phase 2:** total fund = savings + interest earned = cash + lent out; per member total owned and what
-       they owe; a borrowers filter with the part not covered by savings.
+     - **Built in phase 2:** lending on `/savings` with a live preview, printed agreement and schedule
+       (`/print/savings/{loanId}`), early payoff, and the loan rules in Settings. The page shows total fund = savings +
+       interest earned = cash + lent out; per member estimated earnings, total owned and what they owe; a borrowers filter
+       with the part not covered by savings. A fund loan is an ordinary `employee_loans` row (`savings_fund` type) whose
+       principal is the total to pay back, so its balance on Loans and its reports includes interest still to come. Pause,
+       skips, part payments and documents stay on `/loans`; its terms cannot be edited. Locking refuses a batch that
+       would take more than a fund loan still owes.
      - **Client to confirm:** signed deduction consent, whether the fund must be registered, tax on interest and shares,
        and who holds the money (a separate bank account is best).
    - **PLANNED — editable statutory rates (added 2026-10-13, not started).** Today the rates are hard-coded in

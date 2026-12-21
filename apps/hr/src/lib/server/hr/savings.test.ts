@@ -17,9 +17,14 @@ describe('savings rules', () => {
 	});
 
 	it('gives each member one state and filters by it', () => {
-		const m = (employeeName: string, balanceCentavos: number, status: string) =>
-			({ employeeName, employeeNo: `no-${employeeName}`, balanceCentavos, status }) as MemberRow;
-		const rows = [m('Ana', 100, 'active'), m('Ben', 500, 'stopped'), m('Cruz', 100, 'stopped')];
+		const m = (employeeName: string, balanceCentavos: number, status: string, owesCentavos = 0) =>
+			({
+				...({ employeeName, employeeNo: `no-${employeeName}`, balanceCentavos, status } as MemberRow),
+				owesCentavos,
+				loan: owesCentavos ? {} : null
+			});
+		const rows = [m('Ana', 100, 'active', 5), m('Ben', 500, 'stopped'), m('Cruz', 100, 'stopped', 90)];
+		expect(filterMembers(rows, { state: 'loan', q: '', target: 500 }).map((r) => r.employeeName)).toEqual(['Cruz', 'Ana']);
 		expect(rows.map((r) => memberState(r, 500))).toEqual(['saving', 'complete', 'stopped']);
 		expect(filterMembers(rows, { state: 'stopped', q: '', target: 500 }).map((r) => r.employeeName)).toEqual(['Cruz']);
 		expect(filterMembers(rows, { state: 'all', q: 'NO-B', target: 500 }).map((r) => r.employeeName)).toEqual(['Ben']);
@@ -201,7 +206,7 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 		const may = { id: '00000000-0000-4000-8000-000000000001', organizationId: org, cutoffEnd: '2026-05-15', payDate: '2026-05-20', frequency: 'semi_monthly' };
 		const due = async (run = may) => (await S.savingsDueFor(run, [ana])).get(ana)?.due ?? 0;
 		expect(await due()).toBe(0);
-		await S.saveSavingsSettings(org, { target: 60_000 });
+		await S.saveSavingsSettings(org, { target: 60_000, interest: 1, maxLoan: 50_000, multiple: 3, maxTerm: 24 });
 		expect(await due()).toBe(5_000);
 		expect(await due({ ...may, payDate: '2026-03-20' })).toBe(0); // before their first month
 		expect(await P.getDayFactor(org)).toBe(313); // the other company settings survive

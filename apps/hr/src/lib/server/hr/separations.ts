@@ -241,7 +241,7 @@ function totalsFor(
 		receipts: sum('receipt'),
 		writeoffs: sum('writeoff'),
 		loanApplied: g.applied.filter((a) => a.separationId === sepId && !a.voidedAt).reduce((t, a) => t + a.amountCentavos, 0),
-		loanOwed: g.loans.filter((l) => l.employeeId === employeeId && isOpenLoan(l)).reduce((t, l) => t + l.balanceCentavos, 0)
+		loanOwed: g.loans.filter((l) => l.employeeId === employeeId && isOpenLoan(l)).reduce((t, l) => t + l.payoffCentavos, 0)
 	});
 }
 
@@ -335,7 +335,7 @@ export async function getSeparation(organizationId: string, id: string) {
 			label: nameOf.get(l.kind) ?? l.kind,
 			referenceNo: l.referenceNo,
 			status: l.status,
-			balance: l.balanceCentavos,
+			balance: l.payoffCentavos,
 			monthly: l.amortizationCentavos
 		}))
 		.filter((l) => l.balance > 0);

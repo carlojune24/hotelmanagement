@@ -43,9 +43,10 @@
 				<th class="py-1.5">Member</th>
 				<th>From</th>
 				<th class="text-right">Per month</th>
-				<th class="text-right">Before this system</th>
-				<th class="text-right">From payroll</th>
-				<th class="text-right">Total savings</th>
+				<th class="text-right">Savings</th>
+				<th class="text-right">Est. earnings</th>
+				<th class="text-right">Total owned</th>
+				<th class="text-right">Owes</th>
 				<th class="pl-4">Status</th>
 			</tr>
 		</thead>
@@ -55,25 +56,31 @@
 					<td class="py-1.5">{m.employeeName} <span class="text-ink-muted">#{m.employeeNo}</span></td>
 					<td>{monthLabel(m.startPeriod)}</td>
 					<td class="text-right tabular-nums">{money(m.monthly)}</td>
-					<td class="text-right tabular-nums">{money(m.opening)}</td>
-					<td class="text-right tabular-nums">{money(m.saved)}</td>
-					<td class="text-right font-medium tabular-nums">{money(m.balance)}</td>
+					<td class="text-right tabular-nums">{money(m.balance)}</td>
+					<td class="text-right tabular-nums">{money(m.estimated)}</td>
+					<td class="text-right font-medium tabular-nums">{money(m.owned)}</td>
+					<td class="text-right tabular-nums">{money(m.owes)}</td>
 					<td class="pl-4">{STATE[m.state]}</td>
 				</tr>
 			{:else}
-				<tr><td colspan="7" class="py-6 text-center text-ink-muted">No members match.</td></tr>
+				<tr><td colspan="8" class="py-6 text-center text-ink-muted">No members match.</td></tr>
 			{/each}
 		</tbody>
 		{#if data.rows.length > 0}
 			<tfoot>
 				<tr class="font-medium">
 					<td colspan="3" class="pt-3">{data.rows.length} member{data.rows.length === 1 ? '' : 's'}</td>
-					<td class="pt-3 text-right tabular-nums">{money(data.opening)}</td>
-					<td class="pt-3 text-right tabular-nums">{money(data.saved)}</td>
 					<td class="pt-3 text-right tabular-nums">{money(data.balance)}</td>
+					<td class="pt-3 text-right tabular-nums">{money(data.estimated)}</td>
+					<td class="pt-3 text-right tabular-nums">{money(data.owned)}</td>
+					<td class="pt-3 text-right tabular-nums">{money(data.owes)}</td>
 					<td></td>
 				</tr>
 			</tfoot>
 		{/if}
 	</table>
+	<p class="mt-4 text-xs text-ink-muted">
+		Estimated earnings are each member's part of the interest collected so far and can change until a year is shared out. Owes is what
+		pays off the loan today.
+	</p>
 </article>

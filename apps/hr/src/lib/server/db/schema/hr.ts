@@ -851,6 +851,10 @@ export const employeeLoans = pgTable(
 		startPeriod: text('start_period').notNull(),
 		/** The date the agency or company actually released the loan; the first deduction month is `start_period`. */
 		releasedOn: date('released_on', { mode: 'string' }),
+		/** Savings-fund loans only: the interest inside `principal_centavos` (which stays the total to pay back). */
+		interestCentavos: bigint('interest_centavos', { mode: 'number' }).notNull().default(0),
+		/** Savings-fund loans only: the monthly rate it was released at, in hundredths of a percent. */
+		interestRateBps: integer('interest_rate_bps'),
 		/** Months the agreement runs for, when known. Informational: the balance still decides when it ends. */
 		termMonths: integer('term_months'),
 		/** 'active' | 'paused' | 'paid_off' | 'cancelled' */

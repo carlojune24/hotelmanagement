@@ -224,11 +224,11 @@ deletingLeave = null;
 		<div class="max-w-2xl">
 			<h2 class="text-2xl font-light">Savings fund</h2>
 			<p class="mt-1 text-sm text-ink-muted">
-				How much each member saves in total. Payroll stops deducting when they reach it. If you raise it, members who had
-				finished start saving again. If you lower it, nobody loses what they already saved.
+				The rules for saving and for loans from the fund. A new rule applies to loans you release from now on; a loan
+				already released keeps the interest and payment it started with.
 			</p>
 		</div>
-		<form method="POST" action="?/saveSavings" use:enhance={submit} class="flex flex-wrap items-end gap-3">
+		<form method="POST" action="?/saveSavings" use:enhance={submit} class="grid max-w-2xl gap-x-6 gap-y-5 sm:grid-cols-2">
 			<div class="space-y-1.5">
 				<Label for="savingsTarget">Target per member (₱)</Label>
 				<Input
@@ -238,11 +238,41 @@ deletingLeave = null;
 					min="1"
 					step="0.01"
 					value={(data.savings.targetCentavos / 100).toFixed(2)}
-					class="w-48"
 					required
 				/>
+				<p class="text-xs text-ink-muted">Payroll stops saving here. Raise it and finished members start saving again.</p>
 			</div>
-			<Button type="submit" variant="outline" disabled={busy}>Save</Button>
+			<div class="space-y-1.5">
+				<Label for="savingsInterest">Loan interest per month (%)</Label>
+				<Input id="savingsInterest" name="interest" type="number" min="0" max="10" step="0.01" value={data.savings.interestBps / 100} required />
+				<p class="text-xs text-ink-muted">Charged on what is still owed, so it shrinks as the loan is paid.</p>
+			</div>
+			<div class="space-y-1.5">
+				<Label for="savingsMaxLoan">Largest loan (₱)</Label>
+				<Input
+					id="savingsMaxLoan"
+					name="maxLoan"
+					type="number"
+					min="1"
+					step="0.01"
+					value={(data.savings.maxLoanCentavos / 100).toFixed(2)}
+					required
+				/>
+				<p class="text-xs text-ink-muted">For one member, however much they have saved.</p>
+			</div>
+			<div class="space-y-1.5">
+				<Label for="savingsMultiple">Can borrow, times their savings</Label>
+				<Input id="savingsMultiple" name="multiple" type="number" min="0.1" max="100" step="0.1" value={data.savings.loanMultiple} required />
+				<p class="text-xs text-ink-muted">At 3, someone who saved ₱5,000 can borrow up to ₱15,000.</p>
+			</div>
+			<div class="space-y-1.5">
+				<Label for="savingsMaxTerm">Longest term (months)</Label>
+				<Input id="savingsMaxTerm" name="maxTerm" type="number" min="1" max="120" step="1" value={data.savings.maxTermMonths} required />
+				<p class="text-xs text-ink-muted">The payment matches their savings amount, or more if needed to finish by then.</p>
+			</div>
+			<div class="sm:col-span-2">
+				<Button type="submit" variant="outline" disabled={busy}>Save</Button>
+			</div>
 		</form>
 	</div>
 {:else if tab === 'signin'}

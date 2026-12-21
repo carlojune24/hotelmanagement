@@ -14,7 +14,8 @@ import {
 	users,
 	type SavingsMember
 } from '$lib/server/db/schema/index';
-import { isSecondHalf, monthsAfter, scheduledShare } from './loans';
+import { monthsAfter } from '$lib/savings-core';
+import { isSecondHalf, scheduledShare } from './loans';
 
 export class SavingsError extends Error {}
 
@@ -26,12 +27,22 @@ const centavos = (p: number) => Math.round(p * 100);
 
 const settingsSchema = z.object({
 	/** Payroll stops saving for a member once their savings reach this. */
-	targetCentavos: z.number().int().positive().default(5_000_000)
+	targetCentavos: z.number().int().positive().default(5_000_000),
+	/** Interest on fund loans per month, in hundredths of a percent. Copied onto a loan when it is released. */
+	interestBps: z.number().int().min(0).max(1_000).default(100),
+	maxLoanCentavos: z.number().int().positive().default(5_000_000),
+	/** A member can borrow up to this many times their own savings. */
+	loanMultiple: z.number().positive().max(100).default(3),
+	maxTermMonths: z.number().int().min(1).max(120).default(24)
 });
 export type SavingsSettings = z.infer<typeof settingsSchema>;
 
 export const savingsSettingsForm = z.object({
-	target: z.coerce.number().min(1, 'Enter a target of at least ₱1.').max(100_000_000)
+	target: z.coerce.number().min(1, 'Enter a target of at least ₱1.').max(100_000_000),
+	interest: z.coerce.number().min(0, 'Interest cannot be negative.').max(10, 'Interest is at most 10% a month.'),
+	maxLoan: z.coerce.number().min(1, 'Enter a largest loan of at least ₱1.').max(100_000_000),
+	multiple: z.coerce.number().min(0.1, 'Enter how many times their savings a member can borrow.').max(100),
+	maxTerm: z.coerce.number().int('The longest term is in whole months.').min(1, 'The longest term is at least 1 month.').max(120, 'The longest term is at most 120 months.')
 });
 
 async function orgConfig(organizationId: string) {
@@ -50,7 +61,13 @@ export async function getSavingsSettings(organizationId: string): Promise<Saving
 
 export async function saveSavingsSettings(organizationId: string, input: z.infer<typeof savingsSettingsForm>) {
 	const config = await orgConfig(organizationId);
-	const savings = settingsSchema.parse({ targetCentavos: centavos(input.target) });
+	const savings = settingsSchema.parse({
+		targetCentavos: centavos(input.target),
+		interestBps: Math.round(input.interest * 100),
+		maxLoanCentavos: centavos(input.maxLoan),
+		loanMultiple: input.multiple,
+		maxTermMonths: input.maxTerm
+	});
 	await db
 		.update(organizations)
 		.set({ config: { ...config, savings }, updatedAt: new Date() })
@@ -190,21 +207,25 @@ export async function listMembers(organizationId: string): Promise<MemberRow[]> 
 	});
 }
 
-export const MEMBER_FILTERS = ['all', 'saving', 'complete', 'stopped'] as const;
+export const MEMBER_FILTERS = ['all', 'loan', 'saving', 'complete', 'stopped'] as const;
 export type MemberFilter = (typeof MEMBER_FILTERS)[number];
 
 /** One state per member. Reaching the target wins, so a stopped member who finished still reads as complete. */
-export const memberState = (m: { balanceCentavos: number; status: string }, target: number): Exclude<MemberFilter, 'all'> =>
+export const memberState = (m: { balanceCentavos: number; status: string }, target: number): Exclude<MemberFilter, 'all' | 'loan'> =>
 	m.balanceCentavos >= target ? 'complete' : m.status === 'stopped' ? 'stopped' : 'saving';
 
-/** Shared by the page and its print, so both always list the same people. */
-export function filterMembers(rows: MemberRow[], o: { state: MemberFilter; q: string; target: number }): MemberRow[] {
+/** Shared by the page and its print, so both always list the same people. Borrowers come largest debt first. */
+export function filterMembers<T extends MemberRow & { owesCentavos: number; loan: unknown }>(
+	rows: T[],
+	o: { state: MemberFilter; q: string; target: number }
+): T[] {
 	const q = o.q.toLowerCase();
-	return rows.filter(
+	const found = rows.filter(
 		(m) =>
-			(o.state === 'all' || memberState(m, o.target) === o.state) &&
+			(o.state === 'all' || (o.state === 'loan' ? !!m.loan : memberState(m, o.target) === o.state)) &&
 			(!q || m.employeeName.toLowerCase().includes(q) || m.employeeNo.toLowerCase().includes(q))
 	);
+	return o.state === 'loan' ? found.sort((a, b) => b.owesCentavos - a.owesCentavos) : found;
 }
 
 /** What locked or released payslips saved in a pay year, for the whole fund. */

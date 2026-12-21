@@ -18,7 +18,13 @@ import {
 	type EmployeeLoan
 } from '$lib/server/db/schema/index';
 
+import { FUND_KIND, amountLent, fundSchedule, interestEarned, monthsAfter, payoffAmount } from '$lib/savings-core';
+
+export { monthsAfter };
+
 export class LoanError extends Error {}
+
+const peso = (c: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(c / 100);
 
 // ---------------------------------------------------------------------------
 // Types — Main HR's list (HR → Settings); the six below are only the starting set
@@ -45,12 +51,10 @@ const DEFAULT_TYPES: Array<{ key: string; name: string; remitTo: RemitTo }> = [
 	{ key: 'company', name: 'Company loan', remitTo: 'none' }
 ];
 
-/** Government loans are taken out of pay before others when pay falls short; ties fall back to the id. */
-const rankOf = (agency: string | null) => (!agency ? 2 : agency.startsWith('loan:') ? 1 : 0);
-export const byPriority = (
-	a: { agency: string | null; loanId: string },
-	b: { agency: string | null; loanId: string }
-) => rankOf(a.agency) - rankOf(b.agency) || a.loanId.localeCompare(b.loanId);
+/** When pay falls short: government loans first, then lenders, company loans, and savings-fund loans last. */
+type Ranked = { agency: string | null; kind: string; loanId: string };
+const rankOf = (l: Ranked) => (l.kind === FUND_KIND ? 3 : !l.agency ? 2 : l.agency.startsWith('loan:') ? 1 : 0);
+export const byPriority = (a: Ranked, b: Ranked) => rankOf(a) - rankOf(b) || a.loanId.localeCompare(b.loanId);
 
 export async function listLoanTypes(organizationId: string) {
 	let rows = await db.select().from(loanTypes).where(eq(loanTypes.organizationId, organizationId));
@@ -109,6 +113,9 @@ export async function updateLoanType(
 		.where(and(eq(loanTypes.id, id), eq(loanTypes.organizationId, organizationId)))
 		.then((r) => r.at(0));
 	if (!current) throw new LoanError('That loan type does not exist.');
+	if (current.key === FUND_KIND && (input.remitTo !== 'none' || !input.active)) {
+		throw new LoanError('This type belongs to the savings fund. Only its name can change.');
+	}
 	const others = await listLoanTypes(organizationId);
 	if (others.some((t) => t.id !== id && t.name.toLowerCase() === input.name.toLowerCase())) {
 		throw new LoanError('A loan type with that name already exists.');
@@ -230,6 +237,8 @@ export interface LoanRow extends EmployeeLoan {
 	/** Received outside payroll. */
 	paidOutsideCentavos: number;
 	balanceCentavos: number;
+	/** What clears it today: the balance, less interest not yet earned on a savings-fund loan. */
+	payoffCentavos: number;
 }
 
 export interface LoanQuery {
@@ -294,6 +303,7 @@ export async function listLoans(organizationId: string, o: LoanQuery = {}): Prom
 	return rows.map((r) => {
 		const d = deducted.get(r.loan.id) ?? 0;
 		const o = outside.get(r.loan.id) ?? 0;
+		const balance = Math.max(0, r.loan.principalCentavos - r.loan.alreadyPaidCentavos - d - o);
 		return {
 			...r.loan,
 			employeeName: `${r.last}, ${r.first}`,
@@ -302,7 +312,8 @@ export async function listLoans(organizationId: string, o: LoanQuery = {}): Prom
 			separatedOn: r.separatedOn,
 			deductedCentavos: d,
 			paidOutsideCentavos: o,
-			balanceCentavos: Math.max(0, r.loan.principalCentavos - r.loan.alreadyPaidCentavos - d - o)
+			balanceCentavos: balance,
+			payoffCentavos: r.loan.kind === FUND_KIND ? payoffAmount(r.loan, d + o) : balance
 		};
 	});
 }
@@ -340,6 +351,7 @@ export async function loanableEmployees(organizationId: string) {
 // ---------------------------------------------------------------------------
 
 export async function createLoan(organizationId: string, input: z.infer<typeof loanFormSchema>, userId: string | null) {
+	if (input.kind === FUND_KIND) throw new LoanError('Lend from the savings fund on the Savings page, where the limits are checked.');
 	const principal = centavos(input.principal);
 	const amortization = centavos(input.amortization);
 	const alreadyPaid = centavos(input.alreadyPaid ?? 0);
@@ -390,6 +402,7 @@ async function getLoan(organizationId: string, loanId: string) {
 export async function editLoan(organizationId: string, input: z.infer<typeof loanEditSchema>) {
 	const loan = await getLoan(organizationId, input.loanId);
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('A closed loan cannot be edited.');
+	if (loan.kind === FUND_KIND) throw new LoanError('The terms of a savings fund loan are fixed when it is released.');
 	const principal = input.principal === undefined ? loan.principalCentavos : centavos(input.principal);
 	const startPeriod = input.startPeriod ?? loan.startPeriod;
 	const amortization = centavos(input.amortization);
@@ -445,6 +458,15 @@ export async function setLoanStatus(organizationId: string, input: z.infer<typeo
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('This loan is already closed.');
 	if ((input.to === 'cancelled' || input.to === 'paid_off') && !input.note) {
 		throw new LoanError('Say why it is being closed — the reason is kept with the loan.');
+	}
+	if (loan.kind === FUND_KIND && input.to === 'paid_off') {
+		throw new LoanError('Record the money received to close a savings fund loan.');
+	}
+	if (loan.kind === FUND_KIND && input.to === 'cancelled') {
+		const [d, o] = await Promise.all([deductedByLoan([loan.id]), paidOutsideByLoan([loan.id])]);
+		if ((d.get(loan.id) ?? 0) + (o.get(loan.id) ?? 0) > 0) {
+			throw new LoanError('Part of this loan is already paid, so it cannot be cancelled.');
+		}
 	}
 	if (input.to === loan.status) return loan;
 	const [row] = await db
@@ -676,6 +698,27 @@ export async function loansDueFor(
 	return out;
 }
 
+/**
+ * Savings-fund borrowers a draft batch would take too much from: the loan was paid off, cancelled or paid down
+ * after the draft was generated. The fund's cash and earnings must match its loans, so locking checks again.
+ */
+export async function overpaidFundLoans(batchId: string): Promise<string[]> {
+	const rows = await db
+		.select({ loan: employeeLoans, name: payrollRunLines.employeeName, deducted: payrollLoanDeductions.deductedCentavos })
+		.from(payrollLoanDeductions)
+		.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollLoanDeductions.lineId))
+		.innerJoin(employeeLoans, eq(employeeLoans.id, payrollLoanDeductions.loanId))
+		.where(and(eq(payrollRunLines.batchId, batchId), eq(payrollLoanDeductions.kind, FUND_KIND), sql`${payrollLoanDeductions.deductedCentavos} > 0`));
+	const ids = rows.map((r) => r.loan.id);
+	const [deducted, outside] = await Promise.all([deductedByLoan(ids), paidOutsideByLoan(ids)]);
+	return rows
+		.filter(({ loan, deducted: now }) => {
+			const left = loan.principalCentavos - (deducted.get(loan.id) ?? 0) - (outside.get(loan.id) ?? 0);
+			return loan.status === 'cancelled' || now > left;
+		})
+		.map((r) => r.name);
+}
+
 /** Closes any loan whose balance is now zero — called when a batch is locked. */
 export async function closeSettledLoans(batchId: string) {
 	const rows = await db
@@ -721,13 +764,6 @@ export async function reopenSettledLoans(batchId: string) {
 // ---------------------------------------------------------------------------
 // Schedule: is a loan on track, and when does it end?
 // ---------------------------------------------------------------------------
-
-/** `YYYY-MM` plus `n` months (n may be negative). */
-export function monthsAfter(ym: string, n: number): string {
-	const [y, m] = ym.split('-').map(Number);
-	const i = y! * 12 + (m! - 1) + n;
-	return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
-}
 
 /**
  * What the agreed monthly amount says should have been paid by the start of `thisMonth` against what
@@ -826,19 +862,32 @@ export async function addPayment(
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('This loan is closed.');
 	const amount = centavos(input.amount);
 	if (input.paidOn > businessDateFor('Asia/Manila')) throw new LoanError('A payment cannot be dated in the future.');
-	if (amount > (await balanceOf(loan))) throw new LoanError('That is more than the balance still owed.');
-	const [payment] = await db
-		.insert(employeeLoanPayments)
-		.values({
-			loanId: loan.id,
-			paidOn: input.paidOn,
-			amountCentavos: amount,
-			note: input.note || null,
-			createdByUserId: userId,
-			separationId: opts.separationId ?? null
-		})
-		.returning();
-	if ((await balanceOf(loan)) === 0) {
+	const balance = await balanceOf(loan);
+	if (amount > balance) throw new LoanError('That is more than the balance still owed.');
+	let settled: { principalCentavos: number; interestCentavos: number } | null = null;
+	if (loan.kind === FUND_KIND) {
+		const paid = loan.principalCentavos - balance;
+		const payoff = payoffAmount(loan, paid);
+		if (amount > payoff) throw new LoanError(`${peso(payoff)} pays off this loan today, because interest not yet earned is dropped.`);
+		// Paying it off early lowers the total to what was really paid, so only earned interest stays on record.
+		if (amount === payoff) settled = { principalCentavos: paid + payoff, interestCentavos: interestEarned(loan, paid) };
+	}
+	const payment = await db.transaction(async (tx) => {
+		const [row] = await tx
+			.insert(employeeLoanPayments)
+			.values({
+				loanId: loan.id,
+				paidOn: input.paidOn,
+				amountCentavos: amount,
+				note: input.note || null,
+				createdByUserId: userId,
+				separationId: opts.separationId ?? null
+			})
+			.returning();
+		if (settled) await tx.update(employeeLoans).set(settled).where(eq(employeeLoans.id, loan.id));
+		return row;
+	});
+	if ((await balanceOf({ ...loan, ...settled })) === 0) {
 		await db
 			.update(employeeLoans)
 			.set({ status: 'paid_off', statusNote: 'Fully paid.', updatedAt: new Date() })
@@ -852,11 +901,23 @@ export async function voidPayment(organizationId: string, input: z.infer<typeof 
 	if (!payment) throw new LoanError('That payment does not exist.');
 	const loan = await getLoan(organizationId, payment.loanId);
 	if (payment.voidedAt) throw new LoanError('That payment is already voided.');
-	await db
-		.update(employeeLoanPayments)
-		.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
-		.where(eq(employeeLoanPayments.id, payment.id));
-	if (loan.status === 'paid_off' && loan.statusNote && SETTLED_NOTES.includes(loan.statusNote) && (await balanceOf(loan)) > 0) {
+	let full = loan;
+	await db.transaction(async (tx) => {
+		await tx
+			.update(employeeLoanPayments)
+			.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
+			.where(eq(employeeLoanPayments.id, payment.id));
+		if (loan.kind === FUND_KIND) {
+			// An early payoff dropped interest; without that payment the loan is back on its full schedule.
+			const principalCentavos = fundSchedule(loan).reduce((t, r) => t + r.payment, 0);
+			full = { ...loan, principalCentavos, interestCentavos: principalCentavos - amountLent(loan) };
+			await tx
+				.update(employeeLoans)
+				.set({ principalCentavos, interestCentavos: full.interestCentavos })
+				.where(eq(employeeLoans.id, loan.id));
+		}
+	});
+	if (loan.status === 'paid_off' && loan.statusNote && SETTLED_NOTES.includes(loan.statusNote) && (await balanceOf(full)) > 0) {
 		await db
 			.update(employeeLoans)
 			.set({ status: 'active', statusNote: null, updatedAt: new Date() })
