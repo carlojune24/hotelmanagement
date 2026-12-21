@@ -49,6 +49,7 @@
 	const percent = (balance: number) => Math.min(100, Math.floor((balance / data.target) * 100));
 
 	const open = $derived(data.openMember);
+	const corrections = $derived(data.entries.filter((e) => e.kind === 'opening'));
 	const employeeLabel = $derived(data.people.find((p) => p.id === employeeId)?.name ?? 'Choose a person');
 	const monthsToTarget = $derived(
 		newMonthly && newMonthly > 0 ? Math.max(0, Math.ceil((data.target / 100 - (newOpening ?? 0)) / newMonthly)) : null
@@ -378,6 +379,7 @@
 					{@render bar(open.balance)}
 					<p class="text-sm text-ink-muted tabular-nums">
 						{#if open.opening > 0}{money(open.opening)} before this system + {money(open.saved)} from payroll.{/if}
+						{#if open.withdrawn > 0}{money(open.withdrawn)} was settled when they left.{/if}
 						{#if open.state === 'complete'}
 							Target reached. Payroll no longer deducts savings.
 						{:else if open.state === 'stopped'}
@@ -431,11 +433,11 @@
 					{/if}
 				</div>
 
-				{#if data.entries.some((e) => e.voidedAt)}
+				{#if corrections.some((e) => e.voidedAt)}
 					<div class="space-y-1.5">
 						<h3 class="text-sm font-medium">Corrections to savings before this system</h3>
 						<ul class="text-sm text-ink-muted tabular-nums">
-							{#each data.entries as e (e.id)}
+							{#each corrections as e (e.id)}
 								<li class="flex justify-between gap-3 py-0.5">
 									<span>{dayLabel(e.createdAt)}{e.by ? ` · ${e.by}` : ''}</span>
 									<span class={e.voidedAt ? 'line-through' : 'text-ink'}>{money(e.amountCentavos)}{#if e.voidedAt}<span class="sr-only"> (replaced)</span>{/if}</span>

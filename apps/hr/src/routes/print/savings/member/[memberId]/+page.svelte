@@ -56,8 +56,8 @@
 	<table class="mt-1 w-full border-collapse">
 		<thead>
 			<tr class="border-b border-ink/30 text-left">
-				<th class="py-1.5">Payroll</th>
-				<th class="text-right">Saved</th>
+				<th class="py-1.5">Payroll or date</th>
+				<th class="text-right">Amount</th>
 				<th class="text-right">Balance</th>
 			</tr>
 		</thead>
@@ -69,9 +69,9 @@
 					<td class="text-right tabular-nums">{money(data.opening)}</td>
 				</tr>
 			{/if}
-			{#each data.rows as r (r.cutoffStart + r.cutoffEnd)}
+			{#each data.rows as r, i (i)}
 				<tr class="break-inside-avoid border-b border-ink/10">
-					<td class="py-1.5 tabular-nums">{dayLabel(r.cutoffStart)} – {dayLabel(r.cutoffEnd)}</td>
+					<td class="py-1.5 tabular-nums">{r.from ? `${dayLabel(r.from)} – ${dayLabel(r.on)}` : `${dayLabel(r.on)}, ${r.label?.toLowerCase()}`}</td>
 					<td class="text-right tabular-nums">{money(r.amount)}</td>
 					<td class="text-right tabular-nums">{money(r.balance)}</td>
 				</tr>

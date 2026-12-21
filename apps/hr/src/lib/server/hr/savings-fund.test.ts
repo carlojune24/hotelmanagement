@@ -157,12 +157,19 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 	});
 	afterAll(async () => {
 		for (const id of runIds) await db.delete(s.payrollRuns).where(eq(s.payrollRuns.id, id));
+		await db.delete(s.savingsEntries).where(inArray(s.savingsEntries.memberId, [anaMember, benMember]));
 		const loans = await db.select({ id: s.employeeLoans.id }).from(s.employeeLoans).where(inArray(s.employeeLoans.employeeId, [ana, ben]));
 		if (loans.length) await db.delete(s.employeeLoanPayments).where(inArray(s.employeeLoanPayments.loanId, loans.map((l) => l.id)));
 		await db.delete(s.employeeLoans).where(inArray(s.employeeLoans.employeeId, [ana, ben]));
 		await db.delete(s.savingsYears).where(eq(s.savingsYears.organizationId, org));
 		await db.delete(s.savingsExpenses).where(eq(s.savingsExpenses.organizationId, org));
-		await db.delete(s.savingsEntries).where(inArray(s.savingsEntries.memberId, [anaMember, benMember]));
+		const seps = await db.select({ id: s.separations.id }).from(s.separations).where(eq(s.separations.organizationId, org));
+		if (seps.length) {
+			const ids = seps.map((x) => x.id);
+			await db.delete(s.separationItems).where(inArray(s.separationItems.separationId, ids));
+			await db.delete(s.separationClearance).where(inArray(s.separationClearance.separationId, ids));
+			await db.delete(s.separations).where(inArray(s.separations.id, ids));
+		}
 		await db.delete(s.savingsMembers).where(eq(s.savingsMembers.organizationId, org));
 		await cleanupTestEstablishments([est]);
 		await cleanupTestOrg(org);
@@ -345,5 +352,90 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 		expect(await F.sharesOf(anaMember)).toEqual([]);
 		await F.shareYear(org, { year: 2025, paidOn: today, expected: await stamp(2025) }, null);
 		expect((await F.listYears(org)).map((y) => [y.sharedCentavos, !!y.voidedAt]).sort()).toEqual([[500, false], [600, true]]);
+	});
+
+	describe('when a member leaves', async () => {
+		const X = await import('./separations');
+		let anaSep = '';
+		let benSep = '';
+		const settle = (id: string, offset: number, refund: number) => X.settleLeaverSavings(org, id, { paidOn: today, offset, refund }, null);
+
+		it('uses their savings for the loan before final pay, and blocks clearing until then', async () => {
+			// Ana has saved ₱1,050 and owes ₱2,000.
+			await F.lendFromFund(org, { memberId: anaMember, amount: 2_000, ...april, expectedTotal: total(2_000, 100) }, null);
+			anaSep = (await X.startSeparation(org, { employeeId: ana, kind: 'resigned', lastDay: '2026-05-31' }, null)).id;
+			const view = await X.getSeparation(org, anaSep);
+			expect(view.savings).toMatchObject({ savings: 105_000, owes: 200_000, offset: 105_000, refund: 0, drafts: 0 });
+			expect(view.steps.savings).toBe(false);
+			await X.addItem(org, { separationId: anaSep, kind: 'credit', label: 'Unused leave', amount: 950 });
+			const loan = view.loans[0]!;
+			await expect(X.applyToLoan(org, { separationId: anaSep, loanId: loan.id, amount: 950 }, null)).rejects.toThrow(/savings first/);
+			await expect(X.clearSeparation(org, anaSep, null)).rejects.toThrow(/settle their savings/);
+			await expect(settle(anaSep, 1, 1)).rejects.toThrow(/changed/);
+		});
+
+		it('will not settle while a draft payroll still saves for them', async () => {
+			await P.unlockBatch(batch);
+			expect((await X.getSeparation(org, anaSep)).savings!.drafts).toBe(1);
+			await expect(settle(anaSep, 100_000, 0)).rejects.toThrow(/draft payroll/);
+			await P.lockBatch(batch, null);
+		});
+
+		it('settles once, and nothing can take those savings back behind it', async () => {
+			const before = await fund();
+			const results = await Promise.allSettled([settle(anaSep, 105_000, 0), settle(anaSep, 105_000, 0)]);
+			expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+			// Savings became loan money already lent out, so the cash does not move.
+			expect(await fund()).toMatchObject({ cash: before.cash, savings: before.savings - 105_000 });
+			expect(await member(anaMember)).toMatchObject({ balanceCentavos: 0, status: 'stopped' });
+			await expect(P.unlockBatch(batch)).rejects.toThrow(/already settled/);
+			const entry = (await X.getSeparation(org, anaSep)).savings!.entries[0]!;
+			const paid = (await db.select().from(s.savingsEntries).where(eq(s.savingsEntries.id, entry.id)))[0]!.loanPaymentId!;
+			await expect(L.voidPayment(org, { paymentId: paid, reason: 'From Loans' }, null)).rejects.toThrow(/separation page/);
+			await expect(
+				S.editMember(org, { memberId: anaMember, monthly: 100, opening: 5, consentOn: '2026-03-15' }, null)
+			).rejects.toThrow(/already settled/);
+		});
+
+		it('undoes the loan payment and the savings together, then settles again', async () => {
+			const entry = (await X.getSeparation(org, anaSep)).savings!.entries[0]!;
+			await X.undoLeaverSavings(org, anaSep, { id: entry.id, reason: 'Wrong date' }, null);
+			await expect(X.undoLeaverSavings(org, anaSep, { id: entry.id, reason: 'Again' }, null)).rejects.toThrow(/already undone/);
+			expect(await member(anaMember)).toMatchObject({ balanceCentavos: 105_000, owesCentavos: 200_000 });
+			await settle(anaSep, 105_000, 0);
+			// Exactly what the page promised: ₱2,000 less ₱1,050, with no interest for months that never came.
+			expect((await member(anaMember)).owesCentavos).toBe(95_000);
+		});
+
+		it('refuses a refund the fund has no cash for, then pays it once final pay settles the other loan', async () => {
+			benSep = (await X.startSeparation(org, { employeeId: ben, kind: 'retired', lastDay: '2026-05-31' }, null)).id;
+			const owes = (await member(benMember)).owesCentavos;
+			const refund = 300_000 - owes;
+			await expect(settle(benSep, owes, refund)).rejects.toThrow(/in cash/);
+			expect((await member(benMember)).balanceCentavos).toBe(300_000);
+
+			const loan = (await X.getSeparation(org, anaSep)).loans[0]!;
+			await X.applyToLoan(org, { separationId: anaSep, loanId: loan.id, amount: 500 }, null);
+			expect((await member(anaMember)).owesCentavos).toBe(45_000);
+			const part = (await X.getSeparation(org, anaSep)).applied[0]!;
+			await L.voidPayment(org, { paymentId: part.id, reason: 'Take it all at once' }, null);
+			expect((await member(anaMember)).owesCentavos).toBe(95_000);
+			await X.applyToLoan(org, { separationId: anaSep, loanId: loan.id, amount: 950 }, null);
+			await settle(benSep, owes, refund);
+			const f = await fund();
+			// Only interest is left, waiting for the year to be shared with both of them.
+			expect(f).toMatchObject({ savings: 0, lent: 0, cash: f.unshared });
+			expect(f.unshared).toBeGreaterThan(0);
+			expect((await member(benMember)).estimatedCentavos).toBeGreaterThan(0);
+		});
+
+		it('clears once savings and everything else are settled, and then stays closed', async () => {
+			for (const c of (await X.getSeparation(org, benSep)).clearance) await X.toggleClearance(org, c.id, true, null);
+			expect((await X.getSeparation(org, benSep)).canClear).toBe(true);
+			await X.clearSeparation(org, benSep, null);
+			expect((await X.listSeparations(org)).find((x) => x.id === benSep)).toMatchObject({ stepsDone: 4, stepsTotal: 4 });
+			const entry = (await X.getSeparation(org, benSep)).savings!.entries[0]!;
+			await expect(X.undoLeaverSavings(org, benSep, { id: entry.id, reason: 'Too late' }, null)).rejects.toThrow(/already cleared/);
+		});
 	});
 });

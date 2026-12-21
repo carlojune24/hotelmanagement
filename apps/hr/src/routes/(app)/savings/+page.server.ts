@@ -76,6 +76,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			state: s,
 			opening: m.openingCentavos,
 			saved: m.savedCentavos,
+			withdrawn: m.withdrawnCentavos,
 			balance: m.balanceCentavos,
 			estimated: m.estimatedCentavos,
 			owned: m.ownedCentavos,

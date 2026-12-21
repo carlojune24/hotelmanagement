@@ -253,6 +253,13 @@
       "when": 1797840952219,
       "tag": "0035_savings_yearly_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797842967213,
+      "tag": "0036_savings_leavers",
+      "breakpoints": true
     }
   ]
 }

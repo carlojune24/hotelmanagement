@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db/index';
 import { businessDateFor } from '$lib/server/time';
@@ -14,6 +14,7 @@ import {
 	payrollLoanDeductions,
 	payrollRunLines,
 	payrollRuns,
+	savingsEntries,
 	users,
 	type EmployeeLoan
 } from '$lib/server/db/schema/index';
@@ -23,6 +24,8 @@ import { FUND_KIND, amountLent, fundSchedule, interestEarned, monthsAfter, payof
 export { monthsAfter };
 
 export class LoanError extends Error {}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const peso = (c: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(c / 100);
 
@@ -856,7 +859,8 @@ export async function addPayment(
 	organizationId: string,
 	input: z.infer<typeof paymentSchema>,
 	userId: string | null,
-	opts: { separationId?: string } = {}
+	/** `within` runs in the payment's own transaction, so what it writes stands or falls with the payment. */
+	opts: { separationId?: string; within?: (tx: Tx, paymentId: string) => Promise<void> } = {}
 ) {
 	const loan = await getLoan(organizationId, input.loanId);
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('This loan is closed.');
@@ -869,8 +873,12 @@ export async function addPayment(
 		const paid = loan.principalCentavos - balance;
 		const payoff = payoffAmount(loan, paid);
 		if (amount > payoff) throw new LoanError(`${peso(payoff)} pays off this loan today, because interest not yet earned is dropped.`);
-		// Paying it off early lowers the total to what was really paid, so only earned interest stays on record.
-		if (amount === payoff) settled = { principalCentavos: paid + payoff, interestCentavos: interestEarned(loan, paid) };
+		// Clearing it early, or settling someone who leaves, stops the interest at what is earned so far. Otherwise a lump
+		// sum from savings or final pay would count as many months' payments, each with interest that never fell due.
+		if (amount === payoff || opts.separationId || opts.within) {
+			const interestCentavos = interestEarned(loan, paid);
+			settled = { principalCentavos: amountLent(loan) + interestCentavos, interestCentavos };
+		}
 	}
 	const payment = await db.transaction(async (tx) => {
 		const [row] = await tx
@@ -885,6 +893,7 @@ export async function addPayment(
 			})
 			.returning();
 		if (settled) await tx.update(employeeLoans).set(settled).where(eq(employeeLoans.id, loan.id));
+		await opts.within?.(tx, row!.id);
 		return row;
 	});
 	if ((await balanceOf({ ...loan, ...settled })) === 0) {
@@ -896,19 +905,46 @@ export async function addPayment(
 	return { loan, payment: payment! };
 }
 
-export async function voidPayment(organizationId: string, input: z.infer<typeof voidPaymentSchema>, userId: string | null) {
+export async function voidPayment(
+	organizationId: string,
+	input: z.infer<typeof voidPaymentSchema>,
+	userId: string | null,
+	opts: { within?: (tx: Tx) => Promise<void> } = {}
+) {
 	const payment = await db.select().from(employeeLoanPayments).where(eq(employeeLoanPayments.id, input.paymentId)).then((r) => r.at(0));
 	if (!payment) throw new LoanError('That payment does not exist.');
 	const loan = await getLoan(organizationId, payment.loanId);
 	if (payment.voidedAt) throw new LoanError('That payment is already voided.');
+	if (!opts.within) {
+		const fromSavings = await db
+			.select({ id: savingsEntries.id })
+			.from(savingsEntries)
+			.where(and(eq(savingsEntries.loanPaymentId, payment.id), isNull(savingsEntries.voidedAt)))
+			.limit(1);
+		if (fromSavings.length) throw new LoanError('This payment came from their savings. Undo it on their separation page.');
+	}
 	let full = loan;
 	await db.transaction(async (tx) => {
 		await tx
 			.update(employeeLoanPayments)
 			.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
 			.where(eq(employeeLoanPayments.id, payment.id));
-		if (loan.kind === FUND_KIND) {
-			// An early payoff dropped interest; without that payment the loan is back on its full schedule.
+		await opts.within?.(tx);
+		// Interest stays stopped while another payment from settling this person still stands.
+		const [settling] = await tx
+			.select({ id: employeeLoanPayments.id })
+			.from(employeeLoanPayments)
+			.leftJoin(savingsEntries, eq(savingsEntries.loanPaymentId, employeeLoanPayments.id))
+			.where(
+				and(
+					eq(employeeLoanPayments.loanId, loan.id),
+					isNull(employeeLoanPayments.voidedAt),
+					or(isNotNull(employeeLoanPayments.separationId), isNotNull(savingsEntries.id))
+				)
+			)
+			.limit(1);
+		if (loan.kind === FUND_KIND && !settling) {
+			// The payment had stopped the interest; without it the loan is back on its full schedule.
 			const principalCentavos = fundSchedule(loan).reduce((t, r) => t + r.payment, 0);
 			full = { ...loan, principalCentavos, interestCentavos: principalCentavos - amountLent(loan) };
 			await tx

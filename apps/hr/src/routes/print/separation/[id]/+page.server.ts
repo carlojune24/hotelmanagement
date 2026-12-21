@@ -45,6 +45,12 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		applied: v.applied
 			.filter((a) => !a.voidedAt)
 			.map((a) => ({ id: a.id, label: a.loanLabel, referenceNo: a.referenceNo, paidOn: a.paidOn, amount: a.amountCentavos })),
+		savings: v.savings && {
+			left: v.savings.savings,
+			entries: v.savings.entries
+				.filter((x) => !x.voidedAt)
+				.map((x) => ({ id: x.id, kind: x.kind, paidOn: x.paidOn, amount: x.amountCentavos }))
+		},
 		openLoans: v.loans.map((l) => ({ id: l.id, label: l.label, referenceNo: l.referenceNo, balance: l.balance })),
 		clearance: v.clearance.map((c) => ({ id: c.id, label: c.label, doneAt: c.doneAt })),
 		totals: v.totals,

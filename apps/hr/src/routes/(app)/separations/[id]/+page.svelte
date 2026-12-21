@@ -22,6 +22,8 @@
 	let adding = $state(false);
 	const t = $derived(data.totals);
 	const cleared = $derived(data.sep.status === 'cleared');
+	const sv = $derived(data.savings);
+	const stepCount = $derived(sv ? 4 : 3);
 	const doneCount = $derived(Object.values(data.steps).filter(Boolean).length);
 
 	$effect(() => {
@@ -72,7 +74,7 @@
 					<Badge variant={cleared ? 'ok' : t.stillOwed > 0 ? 'muted' : 'gold'}>
 						{cleared ? 'Cleared' : t.stillOwed > 0 ? 'Still owes' : 'In process'}
 					</Badge>
-					<p class="mt-1 text-xs text-ink/70 tabular-nums">{doneCount} of 3 steps done</p>
+					<p class="mt-1 text-xs text-ink/70 tabular-nums">{doneCount} of {stepCount} steps done</p>
 					<Button
 						variant="outline"
 						size="sm"
@@ -84,10 +86,11 @@
 				</div>
 			</div>
 		</div>
-		<ol class="grid gap-3 px-6 py-4 text-sm sm:grid-cols-3 md:px-8">
+		<ol class="grid gap-3 px-6 py-4 text-sm md:px-8 {sv ? 'sm:grid-cols-2 md:grid-cols-4' : 'sm:grid-cols-3'}">
 			{#each [
 				{ done: data.steps.finalPay, label: 'Final pay handed over', hint: t.payToEmployee > 0 ? `${money(t.payToEmployee)} to pay` : 'Nothing to pay' },
 				{ done: data.steps.nothingOwed, label: 'Nothing owed', hint: t.stillOwed > 0 ? `${money(t.stillOwed)} still owed` : 'Settled' },
+				...(sv ? [{ done: !!data.steps.savings, label: 'Savings settled', hint: sv.savings > 0 ? `${money(sv.savings)} in the fund` : 'Nothing left in the fund' }] : []),
 				{ done: data.steps.checklist, label: 'Clearance checklist', hint: `${data.clearance.filter((c) => c.doneAt).length} of ${data.clearance.length} done` }
 			] as s (s.label)}
 				<li class="flex items-start gap-2">
@@ -263,7 +266,9 @@
 							</span>
 							<span class="font-medium text-danger tabular-nums">{money(l.balance)} owed</span>
 						</div>
-						{#if !cleared}
+						{#if l.savingsFirst && !cleared}
+							<p class="mt-1 text-xs text-ink-muted">Their savings pay this first. Settle them below, then use final pay for what is left.</p>
+						{:else if !cleared}
 							<form method="POST" action="?/applyLoan" use:enhance={submit} class="mt-2 flex flex-wrap items-end gap-2">
 								<input type="hidden" name="loanId" value={l.id} />
 								<div class="space-y-1">
@@ -314,9 +319,94 @@
 		{/if}
 	</section>
 
-	<!-- 3. Statement and what is still owed -->
+	{#if sv}
+		<!-- 3. Savings fund -->
+		<section class="panel space-y-4 p-5 md:p-6" aria-label="Savings fund">
+			<h2 class="text-xl font-light">3 · Savings fund</h2>
+			{#if sv.savings > 0}
+				<p class="text-sm text-ink-muted">Their savings pay their loan from the fund first. The rest is refunded to them.</p>
+				<dl class="grid gap-3 text-sm sm:grid-cols-3">
+					<div class="rounded-2xl bg-white/70 px-4 py-3">
+						<dt class="text-ink-muted">Savings</dt>
+						<dd class="text-lg font-medium tabular-nums">{money(sv.savings)}</dd>
+					</div>
+					<div class="rounded-2xl bg-white/70 px-4 py-3">
+						<dt class="text-ink-muted">Used for their loan</dt>
+						<dd class="text-lg font-medium tabular-nums">{money(sv.offset)}</dd>
+						{#if sv.owes > sv.offset}
+							<dd class="text-xs text-danger tabular-nums">{money(sv.owes - sv.offset)} still owed after</dd>
+						{/if}
+					</div>
+					<div class="rounded-2xl bg-gold-soft px-4 py-3">
+						<dt class="text-ink-muted">Refund to the employee</dt>
+						<dd class="text-lg font-medium tabular-nums">{money(sv.refund)}</dd>
+					</div>
+				</dl>
+			{:else}
+				<p class="text-sm text-ink-muted">They have no savings left in the fund.</p>
+			{/if}
+
+			{#if !cleared}
+				{#if sv.drafts > 0}
+					<p class="text-sm font-medium text-danger">
+						A draft payroll still has their savings or loan payment on it. Lock it, or regenerate it without them, first.
+					</p>
+				{:else if sv.savings > 0 && sv.refund > sv.cash}
+					<p class="text-sm font-medium text-danger tabular-nums">
+						The fund has {money(Math.max(0, sv.cash))} in cash, not enough for the refund. Wait for loan payments to come in.
+					</p>
+				{:else if sv.savings > 0}
+					<form method="POST" action="?/settleSavings" use:enhance={submit} class="flex flex-wrap items-end gap-3">
+						<input type="hidden" name="offset" value={sv.offset} />
+						<input type="hidden" name="refund" value={sv.refund} />
+						<div class="space-y-1.5">
+							<Label for="savingsOn">{sv.refund > 0 ? 'Refunded on' : 'Date'}</Label>
+							<Input id="savingsOn" name="paidOn" type="date" value={data.today} max={data.today} required />
+						</div>
+						<Button type="submit" variant="gold" disabled={busy}>
+							{sv.offset === 0
+								? `Refund ${money(sv.refund)}`
+								: sv.refund === 0
+									? `Use ${money(sv.offset)} for the loan`
+									: `Pay the loan and refund ${money(sv.refund)}`}
+						</Button>
+					</form>
+				{/if}
+			{/if}
+
+			{#if sv.entries.length > 0}
+				<ul class="space-y-1 text-sm">
+					{#each sv.entries as x (x.id)}
+						<li class="rounded-xl px-3 py-2 tabular-nums {x.voidedAt ? 'text-ink-muted' : 'bg-gold-soft'}">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class={x.voidedAt ? 'line-through' : ''}>
+									{x.kind === 'offset' ? 'Used for their loan' : 'Refunded to the employee'} · {dayLabel(x.paidOn)}
+								</span>
+								<span class={x.voidedAt ? 'line-through' : 'font-medium'}>{money(x.amountCentavos)}</span>
+							</div>
+							{#if x.voidedAt}<p class="text-xs">Undone: {x.voidReason}</p>
+							{:else if !cleared}
+								<form method="POST" action="?/undoSavings" use:enhance={submit} class="mt-1 flex gap-2">
+									<input type="hidden" name="id" value={x.id} />
+									<Input name="reason" minlength={3} maxlength={300} placeholder="Reason to undo" aria-label="Reason to undo this" class="h-8 text-xs" required />
+									<Button type="submit" variant="ghost" size="sm" disabled={busy}>Undo</Button>
+								</form>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if sv.estimated > 0}
+				<p class="text-xs text-ink-muted tabular-nums">
+					They also earned about {money(sv.estimated)} of the fund's interest. It is paid with everyone else's when the year is shared.
+				</p>
+			{/if}
+		</section>
+	{/if}
+
+	<!-- Statement and what is still owed -->
 	<section class="panel space-y-4 p-5 md:p-6" aria-label="Settlement">
-		<h2 class="text-xl font-light">3 · Settlement</h2>
+		<h2 class="text-xl font-light">{sv ? 4 : 3} · Settlement</h2>
 		<dl class="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
 			<div class="rounded-2xl bg-white/70 px-4 py-3">
 				<dt class="text-ink-muted">Owed to employee</dt>
@@ -397,7 +487,7 @@
 
 	<!-- 4. Clearance -->
 	<section class="panel space-y-4 p-5 md:p-6" aria-label="Clearance">
-		<h2 class="text-xl font-light">4 · Clearance</h2>
+		<h2 class="text-xl font-light">{sv ? 5 : 4} · Clearance</h2>
 		<ul class="space-y-1 text-sm">
 			{#each data.clearance as c (c.id)}
 				<li>
@@ -446,6 +536,7 @@
 					To clear: {[
 						!data.steps.finalPay ? 'hand over the final pay' : null,
 						!data.steps.nothingOwed ? 'settle or write off what is owed' : null,
+						data.steps.savings === false ? 'settle their savings' : null,
 						!data.steps.checklist ? 'finish the checklist' : null
 					]
 						.filter(Boolean)

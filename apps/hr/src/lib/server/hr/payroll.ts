@@ -29,7 +29,7 @@ import { appliesToCutoff, bucketsOf, type LinePayItem } from '$lib/pay-items-cor
 import { costCenterNames } from './cost-centers';
 import { allocate, byPriority, closeSettledLoans, loansDueFor, overpaidFundLoans, reopenSettledLoans, type LoanDue } from './loans';
 import { parseNightDiff } from './night-diff';
-import { overTarget, savingsDueFor, type SavingDue } from './savings';
+import { alreadyWithdrawn, overTarget, savingsDueFor, type SavingDue } from './savings';
 import { historiesFor, payTermsFor, type PayTerms } from './salary';
 import { agencyLabel, remittedAgenciesForBatch } from './remittance';
 
@@ -815,6 +815,10 @@ export async function unlockBatch(batchId: string) {
 		throw new PayrollError(
 			`This month's ${remitted.map((a) => agencyLabel(a)).join(', ')} remittance is already marked as paid, so this batch can't be reopened. Reopen the remittance first.`
 		);
+	}
+	const settled = await alreadyWithdrawn(batchId);
+	if (settled.length) {
+		throw new PayrollError(`The savings of ${settled.join('; ')} were already settled when they left. Undo that on their separation first.`);
 	}
 	const [row] = await db
 		.update(payrollBatches)

@@ -117,6 +117,23 @@
 		</tbody>
 	</table>
 
+	{#if data.savings && (data.savings.left > 0 || data.savings.entries.length > 0)}
+		<h2 class="mt-5 border-b border-ink/30 pb-1 text-xs font-semibold tracking-wide uppercase">Savings fund, separate from final pay</h2>
+		<table class="w-full">
+			<tbody>
+				{#each data.savings.entries as x (x.id)}
+					<tr class="border-b border-ink/10">
+						<td class="py-1.5">{x.kind === 'offset' ? 'Savings used for their fund loan' : 'Savings refunded to the employee'} — {x.paidOn}</td>
+						<td class="text-right tabular-nums">{money(x.amount)}</td>
+					</tr>
+				{/each}
+				{#if data.savings.left > 0}
+					<tr class="font-semibold"><td class="py-1.5">Savings still in the fund</td><td class="text-right tabular-nums">{money(data.savings.left)}</td></tr>
+				{/if}
+			</tbody>
+		</table>
+	{/if}
+
 	<h2 class="mt-5 border-b border-ink/30 pb-1 text-xs font-semibold tracking-wide uppercase">Still owed to the company</h2>
 	<table class="w-full">
 		<tbody>

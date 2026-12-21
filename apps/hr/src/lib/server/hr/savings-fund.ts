@@ -13,6 +13,7 @@ import {
 	payrollRunLines,
 	payrollRuns,
 	payrollSavingsDeductions,
+	savingsEntries,
 	savingsExpenses,
 	savingsMembers,
 	savingsShares,
@@ -29,8 +30,8 @@ import {
 	sharePool,
 	type BorrowLimit
 } from '$lib/savings-core';
-import { addPayment, listLoanTypes, listLoans, scheduleStatus, skipMonthsByLoan, type LoanRow } from './loans';
-import { SavingsError, getSavingsSettings, listMembers, type MemberRow, type SavingsSettings } from './savings';
+import { addPayment, listLoanTypes, listLoans, scheduleStatus, skipMonthsByLoan, voidPayment, type LoanRow } from './loans';
+import { SavingsError, WITHDRAWAL_KINDS, getSavingsSettings, listMembers, type MemberRow, type SavingsSettings } from './savings';
 
 /**
  * The fund as a whole: members' savings, loans out of it, and the interest they earned.
@@ -72,6 +73,18 @@ async function savedByMonth(memberIds: string[]): Promise<ByMonth> {
 			.innerJoin(payrollRuns, eq(payrollRuns.id, payrollRunLines.runId))
 			.where(and(inArray(payrollSavingsDeductions.memberId, memberIds), finalOnly))
 			.groupBy(payrollSavingsDeductions.memberId, payMonth)
+	);
+}
+
+async function withdrawnByMonth(memberIds: string[]): Promise<ByMonth> {
+	if (memberIds.length === 0) return new Map();
+	const month = sql<string>`to_char(${savingsEntries.paidOn}, 'YYYY-MM')`;
+	return group(
+		await db
+			.select({ id: savingsEntries.memberId, month, total: sql<number>`sum(${savingsEntries.amountCentavos})::bigint` })
+			.from(savingsEntries)
+			.where(and(inArray(savingsEntries.memberId, memberIds), inArray(savingsEntries.kind, WITHDRAWAL_KINDS), isNull(savingsEntries.voidedAt)))
+			.groupBy(savingsEntries.memberId, month)
 	);
 }
 
@@ -154,8 +167,9 @@ export async function getFund(organizationId: string): Promise<Fund> {
 	// A cancelled loan was never released, so no money moved.
 	const loans = allLoans.filter((l) => l.status !== 'cancelled');
 	const loanIds = loans.map((l) => l.id);
-	const [saved, repaid, skips, spent, shared] = await Promise.all([
+	const [saved, withdrawn, repaid, skips, spent, shared] = await Promise.all([
 		savedByMonth(members.map((m) => m.id)),
+		withdrawnByMonth(members.map((m) => m.id)),
 		repaidByMonth(loanIds),
 		skipMonthsByLoan(loanIds),
 		db
@@ -202,7 +216,8 @@ export async function getFund(organizationId: string): Promise<Fund> {
 			const joined = [m.startPeriod, manilaMonth(m.createdAt)].sort()[0]!;
 			let weight = 0;
 			for (let month = `${year}-01`; month <= `${year}-12` && month <= horizon; month = monthsAfter(month, 1)) {
-				weight += (joined <= month ? m.openingCentavos : 0) + upTo(saved.get(m.id), month);
+				const held = (joined <= month ? m.openingCentavos : 0) + upTo(saved.get(m.id), month) - upTo(withdrawn.get(m.id), month);
+				weight += Math.max(0, held);
 			}
 			return weight;
 		});
@@ -542,3 +557,151 @@ export const sharesOf = (memberId: string) =>
 		.innerJoin(savingsYears, eq(savingsYears.id, savingsShares.yearId))
 		.where(and(eq(savingsShares.memberId, memberId), isNull(savingsYears.voidedAt)))
 		.orderBy(desc(savingsYears.year));
+
+// ---------------------------------------------------------------------------
+// Settling someone who leaves
+// ---------------------------------------------------------------------------
+
+export interface LeaverSavings {
+	memberId: string;
+	savings: number;
+	/** What clears their fund loan today. */
+	owes: number;
+	/** Savings used for that loan. */
+	offset: number;
+	/** Savings paid to them. */
+	refund: number;
+	estimated: number;
+	cash: number;
+	/** Draft payslips that still save or take a fund loan payment for them. */
+	drafts: number;
+	entries: Array<{ id: string; kind: 'offset' | 'refund'; amountCentavos: number; paidOn: string; voidedAt: Date | null; voidReason: string | null }>;
+}
+
+/** A leaver's place in the fund: their savings pay their fund loan first and the rest goes to them. Null when never a member. */
+export async function leaverSavings(organizationId: string, employeeId: string): Promise<LeaverSavings | null> {
+	const fund = await getFund(organizationId);
+	const m = fund.members.find((x) => x.employeeId === employeeId);
+	if (!m) return null;
+	const draftLines = and(eq(payrollRunLines.employeeId, employeeId), notInArray(payrollBatches.status, ['locked', 'released']));
+	const [saving, paying, entries] = await Promise.all([
+		db
+			.select({ id: payrollRunLines.id })
+			.from(payrollSavingsDeductions)
+			.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollSavingsDeductions.lineId))
+			.innerJoin(payrollBatches, eq(payrollBatches.id, payrollRunLines.batchId))
+			.where(and(draftLines, sql`${payrollSavingsDeductions.deductedCentavos} > 0`)),
+		db
+			.select({ id: payrollRunLines.id })
+			.from(payrollLoanDeductions)
+			.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollLoanDeductions.lineId))
+			.innerJoin(payrollBatches, eq(payrollBatches.id, payrollRunLines.batchId))
+			.where(and(draftLines, eq(payrollLoanDeductions.kind, FUND_KIND), sql`${payrollLoanDeductions.deductedCentavos} > 0`)),
+		db
+			.select()
+			.from(savingsEntries)
+			.where(and(eq(savingsEntries.memberId, m.id), inArray(savingsEntries.kind, WITHDRAWAL_KINDS)))
+			.orderBy(asc(savingsEntries.createdAt), asc(savingsEntries.kind))
+	]);
+	const savings = Math.max(0, m.balanceCentavos);
+	const offset = Math.min(savings, m.owesCentavos);
+	return {
+		memberId: m.id,
+		savings,
+		owes: m.owesCentavos,
+		offset,
+		refund: savings - offset,
+		estimated: m.estimatedCentavos,
+		cash: fund.cash,
+		drafts: new Set([...saving, ...paying].map((r) => r.id)).size,
+		entries: entries.map((x) => ({
+			id: x.id,
+			kind: x.kind as 'offset' | 'refund',
+			amountCentavos: x.amountCentavos,
+			paidOn: x.paidOn!,
+			voidedAt: x.voidedAt,
+			voidReason: x.voidReason
+		}))
+	};
+}
+
+export const settleSchema = z.object({
+	paidOn: z.string().regex(DAY, 'Pick the date.'),
+	/** The amounts the person was shown. */
+	offset: z.coerce.number().int(),
+	refund: z.coerce.number().int()
+});
+
+/** Uses a leaver's savings for their fund loan, refunds the rest, and stops their payroll savings, all or nothing. */
+export async function settleSavings(
+	organizationId: string,
+	who: { separationId: string; employeeId: string },
+	input: z.infer<typeof settleSchema>,
+	userId: string | null
+) {
+	if (input.paidOn > businessDateFor(TZ)) throw new SavingsError('The date cannot be in the future.');
+	return db.transaction(async (lock) => {
+		await lockFund(lock, organizationId);
+		const s = await leaverSavings(organizationId, who.employeeId);
+		if (!s || s.savings === 0) throw new SavingsError('They have no savings left in the fund.');
+		if (s.drafts > 0) throw new SavingsError('A draft payroll still has their savings or loan payment on it. Lock it or regenerate it without them first.');
+		if (s.offset !== input.offset || s.refund !== input.refund) {
+			throw new SavingsError('The amounts changed while this was open. Check them and try again.');
+		}
+		if (s.refund > s.cash) {
+			throw new SavingsError(`The refund needs ${peso(s.refund)}, but the fund has ${peso(Math.max(0, s.cash))} in cash. Wait for loan payments to come in.`);
+		}
+		const write = async (tx: Tx, loanPaymentId: string | null) => {
+			const entry = { memberId: s.memberId, paidOn: input.paidOn, separationId: who.separationId, createdByUserId: userId };
+			if (s.offset > 0) await tx.insert(savingsEntries).values({ ...entry, kind: 'offset', amountCentavos: s.offset, loanPaymentId });
+			if (s.refund > 0) await tx.insert(savingsEntries).values({ ...entry, kind: 'refund', amountCentavos: s.refund });
+			await tx
+				.update(savingsMembers)
+				.set({ status: 'stopped', statusNote: 'Savings settled when they left.', updatedAt: new Date() })
+				.where(and(eq(savingsMembers.id, s.memberId), eq(savingsMembers.status, 'active')));
+		};
+		if (s.offset === 0) await write(lock, null);
+		else {
+			const [loan] = (await listLoans(organizationId, { kind: FUND_KIND, statuses: ['active', 'paused'] })).filter(
+				(l) => l.employeeId === who.employeeId
+			);
+			await addPayment(
+				organizationId,
+				{ loanId: loan!.id, paidOn: input.paidOn, amount: s.offset / 100, note: 'Paid from their savings when they left' },
+				userId,
+				{ within: write }
+			);
+		}
+		return { offset: s.offset, refund: s.refund };
+	});
+}
+
+/** Takes back one offset or refund. An offset also takes back the loan payment it made. */
+export async function undoWithdrawal(organizationId: string, separationId: string, input: z.infer<typeof voidSchema>, userId: string | null) {
+	return db.transaction(async (lock) => {
+		await lockFund(lock, organizationId);
+		const [entry] = await db
+			.select({ entry: savingsEntries })
+			.from(savingsEntries)
+			.innerJoin(savingsMembers, eq(savingsMembers.id, savingsEntries.memberId))
+			.where(
+				and(
+					eq(savingsEntries.id, input.id),
+					eq(savingsEntries.separationId, separationId),
+					eq(savingsMembers.organizationId, organizationId),
+					isNull(savingsEntries.voidedAt)
+				)
+			);
+		if (!entry) throw new SavingsError('That does not exist or is already undone.');
+		const undo = async (tx: Tx) => {
+			await tx
+				.update(savingsEntries)
+				.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
+				.where(eq(savingsEntries.id, input.id));
+		};
+		const { loanPaymentId } = entry.entry;
+		if (loanPaymentId) await voidPayment(organizationId, { paymentId: loanPaymentId, reason: input.reason }, userId, { within: undo });
+		else await undo(lock);
+		return entry.entry;
+	});
+}

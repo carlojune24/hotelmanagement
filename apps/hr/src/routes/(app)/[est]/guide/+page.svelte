@@ -143,6 +143,7 @@
 				[`Yearly sharing`, `Once a year is over, lock its payrolls, open Savings → Yearly sharing, check the shares, then share it. The money leaves the fund and is not added to savings. Print the register for members to sign.`],
 				[`Correcting a shared year`, `Undo takes back the latest shared year so you can share it again. A payment or expense dated in a shared year is otherwise counted in the next one.`],
 				[`Fund expenses`, `Bank charges and other costs paid from the fund go under Yearly sharing. They reduce the cash and what is shared.`],
+				[`Leaving the company`, `Settle their savings on their separation page. They still get their part of that year's interest, paid when the year is shared.`],
 				[`Stopping`, `Stop saving needs a reason and keeps their money in the fund. Resume starts deductions again.`],
 				[`Correcting an amount`, `Changing "Already saved" keeps the earlier figure on record. The first month is fixed once a locked payslip has saved for them.`]
 			]
@@ -188,7 +189,8 @@
 				[`The statement`, `Four kinds of line: owed to the employee (credits), charged to the employee, cash received from the employee, and written off. Final pay covers the charges first, then whatever HR applies to loans, and what is left goes to the employee.`],
 				[`13th month`, `A pro-rated 13th month can be added as a credit, computed from locked payslips up to the last day and net of anything paid mid-year. It is refused when the person is not covered, served under a month, or has no basic pay on locked payslips yet. Anyone paid this way is not paid again in a bonus batch.`],
 				[`Loans`, `Part of the final pay can be applied to the person's loans, which records a payment received. It cannot exceed the final pay left.`],
-				[`Still owed`, `Charges that the pay cannot cover stay owed until received or written off. Unpaid loans stay owed too. Once nothing is left the separation can be cleared.`],
+				[`Savings fund`, `For a member of the fund, their savings pay their fund loan first and the rest is refunded. Final pay can then cover what the loan still owes. Lock or regenerate any draft payroll they are on first.`],
+				[`Still owed`, `Charges that the pay cannot cover stay owed until received or written off. Unpaid loans stay owed too. Once nothing is owed and their savings are settled, the separation can be cleared.`],
 				[`Printing`, `The statement prints from the separation page.`]
 			]
 		},

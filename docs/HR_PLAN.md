@@ -281,7 +281,7 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      that day's rate; contributions use the rate on the cutoff's last day. A change of *pay basis* inside a cutoff
      starts with the next cutoff. Locked payslips never change; the payslip print states the split. Future-dated
      raises are kept and take effect on their date.
-   - **Savings Fund (approved 2026-12-21; phases 1–3 built, migrations `0033`–`0035`; phase 4 not started).** Members save through payroll up to a target and can
+   - **Savings Fund (approved 2026-12-21; all four phases built, migrations `0033`–`0036`).** Members save through payroll up to a target and can
      borrow from the fund. Fund rules are Main HR's under **Settings**; starting values: interest 1% a month, target
      ₱50,000, maximum loan ₱50,000, loan multiple 3× savings, maximum term 24 months. The monthly contribution is per member.
      - **Interest** is on the remaining balance. The rate is copied onto the loan at release, so a change affects new
@@ -299,7 +299,6 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      - **Built in phase 1:** `/savings` (members, balances, progress, add/edit/stop, print), the payroll deduction
        (its own `savings` key, taken after loans), Settings → Savings fund (target only; the loan rules arrive with
        phase 2, where they first do something), guide text. Locking refuses a batch that would pass the target.
-       Until phase 4, savings of someone who left are flagged on `/savings` but cannot be paid out in the app.
      - **Built in phase 2:** lending on `/savings` with a live preview, printed agreement and schedule
        (`/print/savings/{loanId}`), early payoff, and the loan rules in Settings. The page shows total fund = savings +
        interest earned = cash + lent out; per member estimated earnings, total owned and what they owe; a borrowers filter
@@ -312,6 +311,10 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
        not yet shared, where that is interest − expenses − shares paid. A year is shared only after it ends, oldest first,
        and only from cash the fund has; the figures are frozen. Anything later dated in a shared year is carried into the
        next one. Only the latest shared year can be undone. No tax is withheld.
+     - **Built in phase 4:** a Savings fund section on `/separations/{id}`: savings pay the fund loan first, the rest is
+       refunded, then final pay may cover what the loan still owes. Mark cleared is blocked until savings are zero and no
+       draft payslip saves for them. Each offset or refund can be undone until cleared; unlocking a payroll whose savings
+       were already settled is refused. A leaver keeps their part of that year's earnings, paid when the year is shared.
      - **Client to confirm:** signed deduction consent, whether the fund must be registered, tax on interest and shares,
        and who holds the money (a separate bank account is best).
    - **PLANNED — editable statutory rates (added 2026-10-13, not started).** Today the rates are hard-coded in

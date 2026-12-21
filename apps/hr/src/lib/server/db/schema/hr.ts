@@ -1206,7 +1206,7 @@ export const savingsMembers = pgTable(
 	(t) => [uniqueIndex('savings_members_employee_idx').on(t.employeeId), index('savings_members_org_idx').on(t.organizationId)]
 );
 
-/** Savings recorded outside payroll: for now, what a member had saved before this system. Voided, never deleted. */
+/** Savings moved outside payroll: what a member had before this system, and what was taken out when they left. Voided, never deleted. */
 export const savingsEntries = pgTable(
 	'savings_entries',
 	{
@@ -1214,13 +1214,20 @@ export const savingsEntries = pgTable(
 		memberId: uuid('member_id')
 			.notNull()
 			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
-		/** 'opening' */
+		/** 'opening' adds to savings; 'offset' (used to pay their fund loan) and 'refund' (paid to them) take from it. */
 		kind: text('kind').notNull(),
+		/** Always positive; the kind says which way it goes. */
 		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull(),
+		/** When the money moved. Null on an opening amount. */
+		paidOn: date('paid_on', { mode: 'string' }),
+		separationId: uuid('separation_id').references(() => separations.id, { onDelete: 'restrict' }),
+		/** The loan payment an offset made; both are undone together. */
+		loanPaymentId: uuid('loan_payment_id').references(() => employeeLoanPayments.id, { onDelete: 'restrict' }),
 		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 		createdAt: createdAt(),
 		voidedAt: timestamp('voided_at', { withTimezone: true }),
-		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' })
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		voidReason: text('void_reason')
 	},
 	(t) => [index('savings_entries_member_idx').on(t.memberId)]
 );

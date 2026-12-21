@@ -149,12 +149,18 @@ async function savedByMember(memberIds: string[], exceptRunId?: string): Promise
 	return new Map(rows.map((r) => [r.memberId, Number(r.total)]));
 }
 
-async function openingByMember(memberIds: string[]): Promise<Map<string, number>> {
+/** What was taken out of savings when someone left. */
+export const WITHDRAWAL_KINDS = ['offset', 'refund'];
+
+const openingByMember = (memberIds: string[]) => entriesByMember(memberIds, ['opening']);
+const withdrawnByMember = (memberIds: string[]) => entriesByMember(memberIds, WITHDRAWAL_KINDS);
+
+async function entriesByMember(memberIds: string[], kinds: string[]): Promise<Map<string, number>> {
 	if (memberIds.length === 0) return new Map();
 	const rows = await db
 		.select({ memberId: savingsEntries.memberId, total: sql<number>`coalesce(sum(${savingsEntries.amountCentavos}), 0)::bigint` })
 		.from(savingsEntries)
-		.where(and(inArray(savingsEntries.memberId, memberIds), eq(savingsEntries.kind, 'opening'), isNull(savingsEntries.voidedAt)))
+		.where(and(inArray(savingsEntries.memberId, memberIds), inArray(savingsEntries.kind, kinds), isNull(savingsEntries.voidedAt)))
 		.groupBy(savingsEntries.memberId);
 	return new Map(rows.map((r) => [r.memberId, Number(r.total)]));
 }
@@ -167,6 +173,8 @@ export interface MemberRow extends SavingsMember {
 	openingCentavos: number;
 	/** Taken by locked or released payslips. */
 	savedCentavos: number;
+	/** Used for their loan or paid to them when they left. */
+	withdrawnCentavos: number;
 	balanceCentavos: number;
 }
 
@@ -190,10 +198,11 @@ export async function listMembers(organizationId: string): Promise<MemberRow[]> 
 		.where(eq(savingsMembers.organizationId, organizationId))
 		.orderBy(asc(employees.lastName), asc(employees.firstName), asc(savingsMembers.id));
 	const ids = rows.map((r) => r.member.id);
-	const [saved, openings] = await Promise.all([savedByMember(ids), openingByMember(ids)]);
+	const [saved, openings, withdrawn] = await Promise.all([savedByMember(ids), openingByMember(ids), withdrawnByMember(ids)]);
 	return rows.map((r) => {
 		const s = saved.get(r.member.id) ?? 0;
 		const o = openings.get(r.member.id) ?? 0;
+		const w = withdrawn.get(r.member.id) ?? 0;
 		return {
 			...r.member,
 			employeeName: `${r.last}, ${r.first}`,
@@ -202,7 +211,8 @@ export async function listMembers(organizationId: string): Promise<MemberRow[]> 
 			separationId: r.separationId,
 			openingCentavos: o,
 			savedCentavos: s,
-			balanceCentavos: o + s
+			withdrawnCentavos: w,
+			balanceCentavos: o + s - w
 		};
 	});
 }
@@ -282,9 +292,12 @@ export async function listEntries(memberId: string) {
 	return db
 		.select({
 			id: savingsEntries.id,
+			kind: savingsEntries.kind,
 			amountCentavos: savingsEntries.amountCentavos,
+			paidOn: savingsEntries.paidOn,
 			createdAt: savingsEntries.createdAt,
 			voidedAt: savingsEntries.voidedAt,
+			voidReason: savingsEntries.voidReason,
 			by: users.name
 		})
 		.from(savingsEntries)
@@ -365,6 +378,9 @@ export async function editMember(organizationId: string, input: z.infer<typeof m
 	}
 	const openingBefore = (await openingByMember([before.id])).get(before.id) ?? 0;
 	const openingAfter = input.opening === undefined ? openingBefore : centavos(input.opening);
+	if (openingAfter !== openingBefore && (await withdrawnByMember([before.id])).has(before.id)) {
+		throw new SavingsError('Their savings were already settled. Undo that on their separation before correcting the amount.');
+	}
 	const after = await db.transaction(async (tx) => {
 		const [row] = await tx
 			.update(savingsMembers)
@@ -428,16 +444,17 @@ export async function savingsDueFor(
 		);
 	if (members.length === 0) return out;
 	const ids = members.map((m) => m.id);
-	const [saved, openings, settings] = await Promise.all([
+	const [saved, openings, withdrawn, settings] = await Promise.all([
 		savedByMember(ids, run.id),
 		openingByMember(ids),
+		withdrawnByMember(ids),
 		getSavingsSettings(run.organizationId)
 	]);
 	const frequency = run.frequency === 'monthly' ? 'monthly' : 'semi_monthly';
 	for (const m of members) {
 		const due = savingDue({
 			scheduled: scheduledShare(m.monthlyCentavos, frequency, isSecondHalf(run.cutoffEnd)),
-			balance: (saved.get(m.id) ?? 0) + (openings.get(m.id) ?? 0),
+			balance: (saved.get(m.id) ?? 0) + (openings.get(m.id) ?? 0) - (withdrawn.get(m.id) ?? 0),
 			target: settings.targetCentavos
 		});
 		if (due > 0) out.set(m.employeeId, { memberId: m.id, due });
@@ -450,6 +467,17 @@ export async function savingsDueFor(
  * pesos, because a draft counts nowhere, so locking checks again.
  */
 export async function overTarget(batchId: string, organizationId: string): Promise<string[]> {
+	const [rows, settings] = await Promise.all([savedInBatch(batchId), getSavingsSettings(organizationId)]);
+	return rows.filter((r) => r.balance + r.deducted > settings.targetCentavos).map((r) => r.name);
+}
+
+/** People whose savings from this locked batch were already used or refunded, so taking it back would leave them below zero. */
+export async function alreadyWithdrawn(batchId: string): Promise<string[]> {
+	return (await savedInBatch(batchId)).filter((r) => r.balance - r.deducted < 0).map((r) => r.name);
+}
+
+/** Everyone a batch saves for, with their current balance. */
+async function savedInBatch(batchId: string) {
 	const rows = await db
 		.select({
 			memberId: payrollSavingsDeductions.memberId,
@@ -459,14 +487,10 @@ export async function overTarget(batchId: string, organizationId: string): Promi
 		.from(payrollSavingsDeductions)
 		.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollSavingsDeductions.lineId))
 		.where(and(eq(payrollRunLines.batchId, batchId), sql`${payrollSavingsDeductions.deductedCentavos} > 0`));
-	if (rows.length === 0) return [];
 	const ids = rows.map((r) => r.memberId);
-	const [saved, openings, settings] = await Promise.all([
-		savedByMember(ids),
-		openingByMember(ids),
-		getSavingsSettings(organizationId)
-	]);
-	return rows
-		.filter((r) => (saved.get(r.memberId) ?? 0) + (openings.get(r.memberId) ?? 0) + r.deducted > settings.targetCentavos)
-		.map((r) => r.name);
+	const [saved, openings, withdrawn] = await Promise.all([savedByMember(ids), openingByMember(ids), withdrawnByMember(ids)]);
+	return rows.map((r) => ({
+		...r,
+		balance: (saved.get(r.memberId) ?? 0) + (openings.get(r.memberId) ?? 0) - (withdrawn.get(r.memberId) ?? 0)
+	}));
 }
