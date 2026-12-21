@@ -116,7 +116,10 @@
 				until they have saved {money(data.target)}. Members can borrow from the fund and share the interest it earns.
 			</p>
 		</div>
-		<SavingsGuide target={data.target} />
+		<div class="flex flex-wrap items-center gap-2">
+			<SavingsGuide target={data.target} />
+			<Button variant="outline" size="sm" href="/savings/sharing">Yearly sharing</Button>
+		</div>
 	</div>
 
 	<section class="panel space-y-5 p-5 md:p-6" aria-label="Savings">
@@ -141,7 +144,7 @@
 					<h3 class="mb-1 text-sm font-medium">What it is made of</h3>
 					<dl class="text-sm">
 						{@render line("Members' savings", data.summary.savings)}
-						{@render line('Interest earned', data.summary.earned)}
+						{@render line('Earnings not yet shared', data.summary.unshared)}
 					</dl>
 				</div>
 				<div>
@@ -389,6 +392,17 @@
 					{@render line('Estimated earnings, not final until the year is shared out', open.estimated)}
 					{@render line('Total owned', open.owned)}
 				</dl>
+				{#if data.shares.length > 0}
+					<div class="space-y-1.5">
+						<h3 class="text-sm font-medium">Shares paid out</h3>
+						<dl class="text-sm">
+							{#each data.shares as s (s.year)}
+								{@render line(`${s.year}, paid ${dayLabel(s.paidOn)}`, s.amountCentavos)}
+							{/each}
+						</dl>
+					</div>
+				{/if}
+				<Button variant="outline" size="sm" href="/print/savings/member/{open.id}" target="_blank" rel="noopener"><PrinterIcon /> Statement</Button>
 
 				{#key open.id + (open.loan?.id ?? '')}
 					<FundLoan member={open} rules={data.rules} today={data.today} nextMonth={data.nextMonth} {busy} {submit} />

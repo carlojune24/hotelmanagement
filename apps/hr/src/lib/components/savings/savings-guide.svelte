@@ -39,8 +39,8 @@
 			<div>
 				<dt class="font-medium">Est. earnings</dt>
 				<dd class="text-ink-muted">
-					Each member's part of the interest borrowers have paid. Saving more, or for longer, earns more. It can still change
-					until a year is shared out.
+					Each member's part of the interest borrowers have paid, less expenses. Saving more, or for longer, earns more. It can
+					still change until you share the year under Yearly sharing.
 				</dd>
 			</div>
 			<div>

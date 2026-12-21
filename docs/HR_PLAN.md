@@ -281,7 +281,7 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
      that day's rate; contributions use the rate on the cutoff's last day. A change of *pay basis* inside a cutoff
      starts with the next cutoff. Locked payslips never change; the payslip print states the split. Future-dated
      raises are kept and take effect on their date.
-   - **Savings Fund (approved 2026-12-21; phases 1–2 built, migrations `0033`–`0034`; phases 3–4 not started).** Members save through payroll up to a target and can
+   - **Savings Fund (approved 2026-12-21; phases 1–3 built, migrations `0033`–`0035`; phase 4 not started).** Members save through payroll up to a target and can
      borrow from the fund. Fund rules are Main HR's under **Settings**; starting values: interest 1% a month, target
      ₱50,000, maximum loan ₱50,000, loan multiple 3× savings, maximum term 24 months. The monthly contribution is per member.
      - **Interest** is on the remaining balance. The rate is copied onto the loan at release, so a change affects new
@@ -307,6 +307,11 @@ Hotel gains: HR client (API key + base URL setting), `person_ref` columns, event
        principal is the total to pay back, so its balance on Loans and its reports includes interest still to come. Pause,
        skips, part payments and documents stay on `/loans`; its terms cannot be edited. Locking refuses a batch that
        would take more than a fund loan still owes.
+     - **Built in phase 3:** `/savings/sharing` (expenses, preview, share, undo), the signing register
+       (`/print/savings/year/{id}`) and a member statement (`/print/savings/member/{id}`). Total fund = savings + earnings
+       not yet shared, where that is interest − expenses − shares paid. A year is shared only after it ends, oldest first,
+       and only from cash the fund has; the figures are frozen. Anything later dated in a shared year is carried into the
+       next one. Only the latest shared year can be undone. No tax is withheld.
      - **Client to confirm:** signed deduction consent, whether the fund must be registered, tax on interest and shares,
        and who holds the money (a separate bank account is best).
    - **PLANNED — editable statutory rates (added 2026-10-13, not started).** Today the rates are hard-coded in

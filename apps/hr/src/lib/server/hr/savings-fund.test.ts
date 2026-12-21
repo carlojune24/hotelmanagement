@@ -110,9 +110,9 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 	/** The rule that must hold after every step: what the fund is made of equals where it is. */
 	const fund = async () => {
 		const f = await F.getFund(org);
-		expect(f.savings + f.earned).toBe(f.cash + f.lent);
-		expect(sum(f.members.map((m) => m.estimatedCentavos))).toBe(f.earned);
-		expect(sum(f.members.map((m) => m.ownedCentavos))).toBe(f.savings + f.earned);
+		expect(f.savings + f.unshared).toBe(f.cash + f.lent);
+		expect(sum(f.members.map((m) => m.estimatedCentavos))).toBe(f.unshared);
+		expect(sum(f.members.map((m) => m.ownedCentavos))).toBe(f.savings + f.unshared);
 		return f;
 	};
 	const member = async (id: string) => (await fund()).members.find((m) => m.id === id)!;
@@ -160,6 +160,8 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 		const loans = await db.select({ id: s.employeeLoans.id }).from(s.employeeLoans).where(inArray(s.employeeLoans.employeeId, [ana, ben]));
 		if (loans.length) await db.delete(s.employeeLoanPayments).where(inArray(s.employeeLoanPayments.loanId, loans.map((l) => l.id)));
 		await db.delete(s.employeeLoans).where(inArray(s.employeeLoans.employeeId, [ana, ben]));
+		await db.delete(s.savingsYears).where(eq(s.savingsYears.organizationId, org));
+		await db.delete(s.savingsExpenses).where(eq(s.savingsExpenses.organizationId, org));
 		await db.delete(s.savingsEntries).where(inArray(s.savingsEntries.memberId, [anaMember, benMember]));
 		await db.delete(s.savingsMembers).where(eq(s.savingsMembers.organizationId, org));
 		await cleanupTestEstablishments([est]);
@@ -285,5 +287,63 @@ describe.skipIf(!hasDb)('loans from the fund (live DB)', async () => {
 		await L.addPayment(org, { loanId: loan.id, paidOn: '2025-12-31', amount: 200 }, null); // ₱10 interest
 		await L.addPayment(org, { loanId: loan.id, paidOn: '2026-05-10', amount: 200 }, null); // ₱8.10 interest
 		expect((await fund()).earned).toBe(1_000 + 1_000 + 810);
+	});
+
+	const stamp = async (year: number) => F.shareStamp((await fund()).openYears.find((y) => y.year === year)!);
+	let yearId = '';
+
+	it('takes expenses out of cash and out of what is shared', async () => {
+		const before = await fund();
+		await expect(F.addExpense(org, { spentOn: '2999-01-01', amount: 1, note: 'Bank charge' }, null)).rejects.toThrow(/future/);
+		await expect(F.addExpense(org, { spentOn: today, amount: 1_000_000, note: 'Too much' }, null)).rejects.toThrow(/only has/);
+		const wrong = await F.addExpense(org, { spentOn: '2025-12-31', amount: 5, note: 'Typed wrong' }, null);
+		await expect(F.voidExpense('00000000-0000-4000-8000-000000000001', { id: wrong.id, reason: 'Not theirs' }, null)).rejects.toThrow(/exist/);
+		await F.voidExpense(org, { id: wrong.id, reason: 'Typed wrong' }, null);
+		await expect(F.voidExpense(org, { id: wrong.id, reason: 'Again' }, null)).rejects.toThrow(/already voided/);
+		await F.addExpense(org, { spentOn: '2025-12-31', amount: 4, note: 'Bank charge' }, null);
+		const f = await fund();
+		expect(f.cash).toBe(before.cash - 400);
+		expect(f.openYears[0]).toMatchObject({ year: 2025, ended: true, interest: 1_000, expenses: 400, carried: 0, pool: 600 });
+	});
+
+	it('shares only a finished year, on the figures that were shown', async () => {
+		const expected = await stamp(2025);
+		await expect(F.shareYear(org, { year: 2025, paidOn: '2025-12-31', expected }, null)).rejects.toThrow(/after the year ends/);
+		await expect(F.shareYear(org, { year: 2025, paidOn: '2999-01-01', expected }, null)).rejects.toThrow(/future/);
+		await expect(F.shareYear(org, { year: 2025, paidOn: today, expected: 'old' }, null)).rejects.toThrow(/changed/);
+		await expect(F.shareYear(org, { year: 2024, paidOn: today, expected }, null)).rejects.toThrow(/2025 first/);
+	});
+
+	it('freezes the shares, pays them from cash, and cannot pay a year twice', async () => {
+		const before = await fund();
+		const input = { year: 2025, paidOn: today, expected: await stamp(2025) };
+		const results = await Promise.allSettled([F.shareYear(org, input, null), F.shareYear(org, input, null)]);
+		expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+		yearId = (await F.listYears(org))[0]!.id;
+		const shared = (await F.getSharedYear(org, yearId))!;
+		expect(shared.year).toMatchObject({ sharedCentavos: 600, interestCentavos: 1_000, expensesCentavos: 400 });
+		expect(sum(shared.shares.map((x) => x.amountCentavos))).toBe(600);
+		expect(await F.getSharedYear('00000000-0000-4000-8000-000000000001', yearId)).toBeNull();
+		const after = await fund();
+		expect(after).toMatchObject({ cash: before.cash - 600, unshared: before.unshared - 600, savings: before.savings });
+		expect(after.openYears.map((y) => y.year)).not.toContain(2025);
+		expect((await F.sharesOf(anaMember))[0]!.year).toBe(2025);
+	});
+
+	it('moves a late correction of a shared year into the next one', async () => {
+		await F.addExpense(org, { spentOn: '2025-11-30', amount: 1, note: 'Late receipt' }, null);
+		const f = await fund();
+		expect((await F.getSharedYear(org, yearId))!.year.sharedCentavos).toBe(600);
+		expect(f.openYears[0]).toMatchObject({ year: 2026, carried: -100, interest: 1_810, pool: 1_710 });
+	});
+
+	it('undoes only the latest year, and it can then be shared again', async () => {
+		const before = await fund();
+		await expect(F.voidYear('00000000-0000-4000-8000-000000000001', { id: yearId, reason: 'Not theirs' }, null)).rejects.toThrow(/latest/);
+		await F.voidYear(org, { id: yearId, reason: 'Wrong expense' }, null);
+		expect((await fund()).cash).toBe(before.cash + 600);
+		expect(await F.sharesOf(anaMember)).toEqual([]);
+		await F.shareYear(org, { year: 2025, paidOn: today, expected: await stamp(2025) }, null);
+		expect((await F.listYears(org)).map((y) => [y.sharedCentavos, !!y.voidedAt]).sort()).toEqual([[500, false], [600, true]]);
 	});
 });

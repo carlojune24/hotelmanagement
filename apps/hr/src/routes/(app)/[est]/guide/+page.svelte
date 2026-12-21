@@ -138,8 +138,11 @@
 				[`Interest`, `Charged each month on what is still owed, at the rate in Settings on the day it was released. Changing the rate later does not touch loans already released. A skipped or short month adds no extra interest.`],
 				[`Loan payment`, `The same as their monthly savings, or more when that would take longer than the longest term. It is deducted after all other loans and before savings.`],
 				[`Paying off early`, `Record payoff on the Savings page takes only what is owed today, so interest for the months ahead is dropped. Smaller extra payments are recorded on the Loans page.`],
-				[`Total fund`, `Members' savings + interest earned, which always equals cash to lend + what is lent out. Compare the cash with the bank account.`],
-				[`Estimated earnings`, `The interest earned in a year, split by each member's month-end savings added up over that year. An estimate until yearly sharing is built.`],
+				[`Total fund`, `Members' savings + earnings not yet shared, which always equals cash to lend + what is lent out. Compare the cash with the bank account.`],
+				[`Estimated earnings`, `The interest received in a year less expenses, split by each member's month-end savings added up over that year. An estimate until the year is shared.`],
+				[`Yearly sharing`, `Once a year is over, lock its payrolls, open Savings → Yearly sharing, check the shares, then share it. The money leaves the fund and is not added to savings. Print the register for members to sign.`],
+				[`Correcting a shared year`, `Undo takes back the latest shared year so you can share it again. A payment or expense dated in a shared year is otherwise counted in the next one.`],
+				[`Fund expenses`, `Bank charges and other costs paid from the fund go under Yearly sharing. They reduce the cash and what is shared.`],
 				[`Stopping`, `Stop saving needs a reason and keeps their money in the fund. Resume starts deductions again.`],
 				[`Correcting an amount`, `Changing "Already saved" keeps the earlier figure on record. The first month is fixed once a locked payslip has saved for them.`]
 			]

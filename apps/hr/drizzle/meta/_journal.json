@@ -246,6 +246,13 @@
       "when": 1797839995699,
       "tag": "0034_savings_fund_loans",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797840952219,
+      "tag": "0035_savings_yearly_sharing",
+      "breakpoints": true
     }
   ]
 }

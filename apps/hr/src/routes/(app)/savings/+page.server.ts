@@ -21,7 +21,7 @@ import {
 	setMemberStatus,
 	shortSavings
 } from '$lib/server/hr/savings';
-import { fundLoanSchema, getFund, lendFromFund, payOffFundLoan, payoffSchema } from '$lib/server/hr/savings-fund';
+import { fundLoanSchema, getFund, lendFromFund, payOffFundLoan, payoffSchema, sharesOf } from '$lib/server/hr/savings-fund';
 import { LoanError, setLoanStatus } from '$lib/server/hr/loans';
 import { monthsAfter } from '$lib/savings-core';
 import { z } from 'zod';
@@ -53,10 +53,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const page = Math.min(Math.max(1, Math.trunc(Number(sp.get('page'))) || 1), pageCount);
 	const pageRows = matches.slice((page - 1) * pageSize, page * pageSize);
 	const openMember = members.find((m) => m.id === sp.get('member')) ?? null;
-	const [short, history, entries] = await Promise.all([
+	const [short, history, entries, shares] = await Promise.all([
 		shortSavings(pageRows.map((m) => m.id)),
 		openMember ? savingsHistory(openMember.id) : Promise.resolve([]),
-		openMember ? listEntries(openMember.id) : Promise.resolve([])
+		openMember ? listEntries(openMember.id) : Promise.resolve([]),
+		openMember ? sharesOf(openMember.id) : Promise.resolve([])
 	]);
 
 	const toRow = (m: (typeof members)[number]) => {
@@ -116,6 +117,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		openMember: openMember ? toRow(openMember) : null,
 		history,
 		entries,
+		shares,
 		people,
 		target,
 		rules: {
@@ -125,9 +127,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		},
 		nextMonth: monthsAfter(thisMonth, 1),
 		summary: {
-			fund: fund.savings + fund.earned,
+			fund: fund.savings + fund.unshared,
 			savings: fund.savings,
-			earned: fund.earned,
+			unshared: fund.unshared,
 			cash: fund.cash,
 			lent: fund.lent,
 			borrowers: members.filter((m) => m.loan).length,

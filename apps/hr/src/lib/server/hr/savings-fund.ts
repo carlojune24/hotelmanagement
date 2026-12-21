@@ -1,17 +1,23 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db/index';
 import { businessDateFor } from '$lib/server/time';
 import {
 	employeeLoanPayments,
 	employeeLoans,
+	employees,
 	loanTypes,
 	organizations,
 	payrollBatches,
 	payrollLoanDeductions,
 	payrollRunLines,
 	payrollRuns,
-	payrollSavingsDeductions
+	payrollSavingsDeductions,
+	savingsExpenses,
+	savingsMembers,
+	savingsShares,
+	savingsYears,
+	users
 } from '$lib/server/db/schema/index';
 import {
 	FUND_KIND,
@@ -29,7 +35,8 @@ import { SavingsError, getSavingsSettings, listMembers, type MemberRow, type Sav
 /**
  * The fund as a whole: members' savings, loans out of it, and the interest they earned.
  * Always true, because each side is derived from the same payslips and payments:
- *   savings + interest earned = cash + principal still lent out
+ *   savings + earnings not yet shared = cash + principal still lent out
+ *   earnings not yet shared = interest earned − expenses − shares paid
  */
 
 const TZ = 'Asia/Manila';
@@ -99,7 +106,7 @@ async function repaidByMonth(loanIds: string[]): Promise<ByMonth> {
 }
 
 export interface FundMember extends MemberRow {
-	/** Their part of all interest earned so far. An estimate: nothing is final until a year is shared out. */
+	/** Their part of the earnings not yet shared out. An estimate until that year is shared. */
 	estimatedCentavos: number;
 	ownedCentavos: number;
 	/** What clears their open fund loan today; 0 without one. */
@@ -109,11 +116,30 @@ export interface FundMember extends MemberRow {
 	canBorrow: BorrowLimit;
 }
 
+/** A year not shared out yet, as it stands now. */
+export interface OpenYear {
+	year: number;
+	/** Over, so it can be shared. */
+	ended: boolean;
+	interest: number;
+	expenses: number;
+	carried: number;
+	/** What there is to share; zero or less moves into the next year. */
+	pool: number;
+	/** Per member, in the order of `Fund.members`. */
+	basis: number[];
+	shares: number[];
+}
+
 export interface Fund {
 	settings: SavingsSettings;
 	members: FundMember[];
 	savings: number;
+	/** All interest received since the fund began. */
 	earned: number;
+	/** Interest less expenses and less what was already shared out. */
+	unshared: number;
+	openYears: OpenYear[];
 	/** Principal out with members, without interest still to come. */
 	lent: number;
 	cash: number;
@@ -128,10 +154,18 @@ export async function getFund(organizationId: string): Promise<Fund> {
 	// A cancelled loan was never released, so no money moved.
 	const loans = allLoans.filter((l) => l.status !== 'cancelled');
 	const loanIds = loans.map((l) => l.id);
-	const [saved, repaid, skips] = await Promise.all([
+	const [saved, repaid, skips, spent, shared] = await Promise.all([
 		savedByMonth(members.map((m) => m.id)),
 		repaidByMonth(loanIds),
-		skipMonthsByLoan(loanIds)
+		skipMonthsByLoan(loanIds),
+		db
+			.select({ on: savingsExpenses.spentOn, amount: savingsExpenses.amountCentavos })
+			.from(savingsExpenses)
+			.where(and(eq(savingsExpenses.organizationId, organizationId), isNull(savingsExpenses.voidedAt))),
+		db
+			.select({ year: savingsYears.year, amount: savingsYears.sharedCentavos })
+			.from(savingsYears)
+			.where(and(eq(savingsYears.organizationId, organizationId), isNull(savingsYears.voidedAt)))
 	]);
 	const thisMonth = businessDateFor(TZ).slice(0, 7);
 
@@ -144,19 +178,25 @@ export async function getFund(organizationId: string): Promise<Fund> {
 		earned += interest;
 		lent += amountLent(l) - (paid - interest);
 	}
-	const cash = savings + earned - lent;
+	const spentTo = (last: string) => spent.reduce((t, x) => (x.on.slice(0, 7) <= last ? t + x.amount : t), 0);
+	const sharedTotal = shared.reduce((t, y) => t + y.amount, 0);
+	const unshared = earned - spentTo('9999-12') - sharedTotal;
+	const cash = savings + unshared - lent;
 
-	// Each year's interest is shared by month-end savings of that year, so saving more or earlier earns more.
+	// Each year's earnings are shared by month-end savings of that year, so saving more or earlier earns more.
 	const estimates = members.map(() => 0);
-	const months = [...repaid.values()].flatMap((m) => [...m.keys()]).sort();
+	const openYears: OpenYear[] = [];
+	const interestTo = (last: string) => loans.reduce((t, l) => t + interestEarned(l, upTo(repaid.get(l.id), last)), 0);
+	const months = [...[...repaid.values()].flatMap((m) => [...m.keys()]), ...spent.map((x) => x.on.slice(0, 7))].sort();
 	const horizon = [thisMonth, months.at(-1) ?? thisMonth].sort().at(-1)!;
-	for (let year = Number((months[0] ?? horizon).slice(0, 4)); months.length > 0 && year <= Number(horizon.slice(0, 4)); year++) {
-		const pool = loans.reduce(
-			(t, l) =>
-				t + interestEarned(l, upTo(repaid.get(l.id), `${year}-12`)) - interestEarned(l, upTo(repaid.get(l.id), `${year - 1}-12`)),
-			0
-		);
-		if (pool <= 0) continue;
+	const firstOpen = shared.length > 0 ? Math.max(...shared.map((y) => y.year)) + 1 : Number((months[0] ?? horizon).slice(0, 4));
+	let given = sharedTotal;
+	for (let year = firstOpen; year <= Number(horizon.slice(0, 4)); year++) {
+		const [end, before] = [`${year}-12`, `${year - 1}-12`];
+		const interest = interestTo(end) - interestTo(before);
+		const expenses = spentTo(end) - spentTo(before);
+		// Counted from the start of the fund, so a late payment or correction in a shared year lands in the next one.
+		const pool = interestTo(end) - spentTo(end) - given;
 		const weights = members.map((m) => {
 			// Savings from before this system count from the month they became a member here.
 			const joined = [m.startPeriod, manilaMonth(m.createdAt)].sort()[0]!;
@@ -167,8 +207,20 @@ export async function getFund(organizationId: string): Promise<Fund> {
 			return weight;
 		});
 		// Interest dated before anyone's savings here still belongs to the members: share it by what they hold now.
-		const shares = weights.some((w) => w > 0) ? weights : members.map((m) => m.balanceCentavos);
-		sharePool(pool, shares).forEach((share, i) => (estimates[i]! += share));
+		const basis = weights.some((w) => w > 0) ? weights : members.map((m) => m.balanceCentavos);
+		const shares = sharePool(pool, basis);
+		shares.forEach((share, i) => (estimates[i]! += share));
+		given += Math.max(0, pool);
+		openYears.push({
+			year,
+			ended: `${year}-12` < thisMonth,
+			interest,
+			expenses,
+			carried: pool - interest + expenses,
+			pool,
+			basis,
+			shares
+		});
 	}
 
 	const openLoan = new Map(loans.filter((l) => l.status === 'active' || l.status === 'paused').map((l) => [l.employeeId, l]));
@@ -176,6 +228,8 @@ export async function getFund(organizationId: string): Promise<Fund> {
 		settings,
 		savings,
 		earned,
+		unshared,
+		openYears,
 		lent,
 		cash,
 		members: members.map((m, i) => {
@@ -216,6 +270,10 @@ export async function getFund(organizationId: string): Promise<Fund> {
 // ---------------------------------------------------------------------------
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/** Money leaves the fund one step at a time per company: the next one waits here, then sees the cash this one took. */
+const lockFund = (tx: Tx, organizationId: string) =>
+	tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, organizationId)).for('update');
 const peso = (c: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(c / 100);
 
 export const fundLoanSchema = z.object({
@@ -235,8 +293,7 @@ export async function lendFromFund(organizationId: string, input: z.infer<typeof
 	// The default types are only added to an empty list, so they must exist before this one joins it.
 	await listLoanTypes(organizationId);
 	return db.transaction(async (tx) => {
-		// One loan at a time per company: the next one waits here, then sees the cash this one took.
-		await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, organizationId)).for('update');
+		await lockFund(tx, organizationId);
 		const fund = await getFund(organizationId);
 		const member = fund.members.find((m) => m.id === input.memberId);
 		if (!member) throw new SavingsError('That member does not exist.');
@@ -302,3 +359,186 @@ export async function payOffFundLoan(organizationId: string, input: z.infer<type
 		userId
 	);
 }
+
+// ---------------------------------------------------------------------------
+// Expenses and yearly sharing
+// ---------------------------------------------------------------------------
+
+export const expenseSchema = z.object({
+	spentOn: z.string().regex(DAY, 'Pick the date it was paid.'),
+	amount: z.coerce.number().min(0.01, 'Enter the amount.').max(100_000_000),
+	note: z.string().trim().min(3, 'Say what it was for.').max(300)
+});
+
+export const voidSchema = z.object({ id: z.string().uuid(), reason: z.string().trim().min(3, 'Say why.').max(300) });
+
+export async function addExpense(organizationId: string, input: z.infer<typeof expenseSchema>, userId: string | null) {
+	if (input.spentOn > businessDateFor(TZ)) throw new SavingsError('The date cannot be in the future.');
+	const amountCentavos = Math.round(input.amount * 100);
+	return db.transaction(async (tx) => {
+		await lockFund(tx, organizationId);
+		const { cash } = await getFund(organizationId);
+		if (amountCentavos > cash) throw new SavingsError(`The fund only has ${peso(Math.max(0, cash))} in cash.`);
+		const [row] = await tx
+			.insert(savingsExpenses)
+			.values({ organizationId, spentOn: input.spentOn, amountCentavos, note: input.note, createdByUserId: userId })
+			.returning();
+		return row!;
+	});
+}
+
+export async function voidExpense(organizationId: string, input: z.infer<typeof voidSchema>, userId: string | null) {
+	const [row] = await db
+		.update(savingsExpenses)
+		.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
+		.where(and(eq(savingsExpenses.id, input.id), eq(savingsExpenses.organizationId, organizationId), isNull(savingsExpenses.voidedAt)))
+		.returning();
+	if (!row) throw new SavingsError('That expense does not exist or is already voided.');
+	return row;
+}
+
+/** Newest first, voided ones included. */
+export const listExpenses = (organizationId: string) =>
+	db
+		.select({
+			id: savingsExpenses.id,
+			spentOn: savingsExpenses.spentOn,
+			amountCentavos: savingsExpenses.amountCentavos,
+			note: savingsExpenses.note,
+			voidedAt: savingsExpenses.voidedAt,
+			voidReason: savingsExpenses.voidReason,
+			by: users.name
+		})
+		.from(savingsExpenses)
+		.leftJoin(users, eq(users.id, savingsExpenses.createdByUserId))
+		.where(eq(savingsExpenses.organizationId, organizationId))
+		.orderBy(desc(savingsExpenses.spentOn), desc(savingsExpenses.createdAt));
+
+/** Payrolls of a year with members on them that are still drafts, so nothing in them counts yet. */
+export async function draftPayrolls(organizationId: string, year: number): Promise<number> {
+	const [row] = await db
+		.select({ n: sql<number>`count(distinct ${payrollBatches.id})::int` })
+		.from(payrollBatches)
+		.innerJoin(payrollRuns, eq(payrollRuns.id, payrollBatches.runId))
+		.innerJoin(payrollRunLines, eq(payrollRunLines.batchId, payrollBatches.id))
+		.innerJoin(savingsMembers, eq(savingsMembers.employeeId, payrollRunLines.employeeId))
+		.where(
+			and(
+				eq(savingsMembers.organizationId, organizationId),
+				notInArray(payrollBatches.status, ['locked', 'released']),
+				sql`to_char(${payrollRuns.payDate}, 'YYYY') = ${String(year)}`
+			)
+		);
+	return row?.n ?? 0;
+}
+
+/** The first finished year with something to share. Years are shared in order. */
+export const yearToShare = (fund: Fund) => fund.openYears.find((y) => y.ended && y.pool > 0) ?? null;
+
+/** Changes whenever the money or anyone's part of it does. */
+export const shareStamp = (y: OpenYear) => `${y.pool}:${y.basis.join(',')}`;
+
+export const shareYearSchema = z.object({
+	year: z.coerce.number().int(),
+	paidOn: z.string().regex(DAY, 'Pick the date the shares are paid.'),
+	/** The `shareStamp` of the preview the person saw. */
+	expected: z.string()
+});
+
+/** Freezes a year's shares and takes them out of the fund's cash. */
+export async function shareYear(organizationId: string, input: z.infer<typeof shareYearSchema>, userId: string | null) {
+	if (input.paidOn > businessDateFor(TZ)) throw new SavingsError('The payment date cannot be in the future.');
+	if (input.paidOn <= `${input.year}-12-31`) throw new SavingsError(`The shares of ${input.year} are paid after the year ends.`);
+	return db.transaction(async (tx) => {
+		await lockFund(tx, organizationId);
+		const fund = await getFund(organizationId);
+		const y = yearToShare(fund);
+		if (!y || y.year !== input.year) {
+			throw new SavingsError(y ? `Share ${y.year} first.` : `There is nothing to share for ${input.year}.`);
+		}
+		if (shareStamp(y) !== input.expected) throw new SavingsError('The figures changed while this was open. Check the new shares and try again.');
+		if (y.pool > fund.cash) {
+			throw new SavingsError(`The shares need ${peso(y.pool)}, but the fund has ${peso(Math.max(0, fund.cash))} in cash. Wait for loan payments to come in.`);
+		}
+		const [row] = await tx
+			.insert(savingsYears)
+			.values({
+				organizationId,
+				year: y.year,
+				interestCentavos: y.interest,
+				expensesCentavos: y.expenses,
+				carriedCentavos: y.carried,
+				sharedCentavos: y.pool,
+				paidOn: input.paidOn,
+				createdByUserId: userId
+			})
+			.returning();
+		const rows = fund.members
+			.map((m, i) => ({ yearId: row!.id, memberId: m.id, basisCentavos: y.basis[i]!, amountCentavos: y.shares[i]! }))
+			.filter((r) => r.amountCentavos > 0);
+		await tx.insert(savingsShares).values(rows);
+		return row!;
+	});
+}
+
+/** Takes back a shared year so it can be corrected and shared again. Only the latest, because later years build on it. */
+export async function voidYear(organizationId: string, input: z.infer<typeof voidSchema>, userId: string | null) {
+	return db.transaction(async (tx) => {
+		await lockFund(tx, organizationId);
+		const [latest] = await tx
+			.select({ id: savingsYears.id })
+			.from(savingsYears)
+			.where(and(eq(savingsYears.organizationId, organizationId), isNull(savingsYears.voidedAt)))
+			.orderBy(desc(savingsYears.year))
+			.limit(1);
+		if (latest?.id !== input.id) throw new SavingsError('Only the latest shared year can be undone.');
+		const [row] = await tx
+			.update(savingsYears)
+			.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
+			.where(eq(savingsYears.id, input.id))
+			.returning();
+		return row!;
+	});
+}
+
+/** Shared years, newest first, undone ones included. */
+export const listYears = (organizationId: string) =>
+	db
+		.select()
+		.from(savingsYears)
+		.where(eq(savingsYears.organizationId, organizationId))
+		.orderBy(desc(savingsYears.year), desc(savingsYears.createdAt));
+
+/** A shared year with everyone's frozen share, by name; null when it is not this company's. */
+export async function getSharedYear(organizationId: string, yearId: string) {
+	const year = await db
+		.select()
+		.from(savingsYears)
+		.where(and(eq(savingsYears.id, yearId), eq(savingsYears.organizationId, organizationId)))
+		.then((r) => r.at(0));
+	if (!year) return null;
+	const shares = await db
+		.select({
+			memberId: savingsShares.memberId,
+			last: employees.lastName,
+			first: employees.firstName,
+			employeeNo: employees.employeeNo,
+			basisCentavos: savingsShares.basisCentavos,
+			amountCentavos: savingsShares.amountCentavos
+		})
+		.from(savingsShares)
+		.innerJoin(savingsMembers, eq(savingsMembers.id, savingsShares.memberId))
+		.innerJoin(employees, eq(employees.id, savingsMembers.employeeId))
+		.where(eq(savingsShares.yearId, yearId))
+		.orderBy(asc(employees.lastName), asc(employees.firstName), asc(savingsShares.memberId));
+	return { year, shares: shares.map(({ last, first, ...s }) => ({ ...s, employeeName: `${last}, ${first}` })) };
+}
+
+/** Shares a member was paid, newest first. */
+export const sharesOf = (memberId: string) =>
+	db
+		.select({ year: savingsYears.year, paidOn: savingsYears.paidOn, amountCentavos: savingsShares.amountCentavos })
+		.from(savingsShares)
+		.innerJoin(savingsYears, eq(savingsYears.id, savingsShares.yearId))
+		.where(and(eq(savingsShares.memberId, memberId), isNull(savingsYears.voidedAt)))
+		.orderBy(desc(savingsYears.year));

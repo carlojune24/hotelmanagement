@@ -1245,6 +1245,69 @@ export const payrollSavingsDeductions = pgTable(
 	(t) => [uniqueIndex('payroll_savings_deductions_line_idx').on(t.lineId), index('payroll_savings_deductions_member_idx').on(t.memberId)]
 );
 
+/** Costs paid out of the fund's cash, such as bank charges. They come off the interest before it is shared. Voided, never deleted. */
+export const savingsExpenses = pgTable(
+	'savings_expenses',
+	{
+		id: pk(),
+		organizationId: uuid('organization_id')
+			.notNull()
+			.references(() => organizations.id, { onDelete: 'restrict' }),
+		spentOn: date('spent_on', { mode: 'string' }).notNull(),
+		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull(),
+		note: text('note').notNull(),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		voidedAt: timestamp('voided_at', { withTimezone: true }),
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		voidReason: text('void_reason')
+	},
+	(t) => [index('savings_expenses_org_idx').on(t.organizationId, t.spentOn)]
+);
+
+/** A year whose earnings were shared out. Its figures are frozen; a mistake is voided and shared again. */
+export const savingsYears = pgTable(
+	'savings_years',
+	{
+		id: pk(),
+		organizationId: uuid('organization_id')
+			.notNull()
+			.references(() => organizations.id, { onDelete: 'restrict' }),
+		year: integer('year').notNull(),
+		interestCentavos: bigint('interest_centavos', { mode: 'number' }).notNull(),
+		expensesCentavos: bigint('expenses_centavos', { mode: 'number' }).notNull(),
+		/** Earnings of earlier years that were not shared then: late payments and corrections. May be negative. */
+		carriedCentavos: bigint('carried_centavos', { mode: 'number' }).notNull(),
+		/** interest − expenses + carried; the shares add up to exactly this. */
+		sharedCentavos: bigint('shared_centavos', { mode: 'number' }).notNull(),
+		paidOn: date('paid_on', { mode: 'string' }).notNull(),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		voidedAt: timestamp('voided_at', { withTimezone: true }),
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		voidReason: text('void_reason')
+	},
+	(t) => [uniqueIndex('savings_years_org_year_idx').on(t.organizationId, t.year).where(sql`${t.voidedAt} is null`)]
+);
+
+/** One member's frozen part of a shared year. */
+export const savingsShares = pgTable(
+	'savings_shares',
+	{
+		id: pk(),
+		yearId: uuid('year_id')
+			.notNull()
+			.references(() => savingsYears.id, { onDelete: 'cascade' }),
+		memberId: uuid('member_id')
+			.notNull()
+			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
+		/** Their month-end savings of the year added up: what the share is based on. */
+		basisCentavos: bigint('basis_centavos', { mode: 'number' }).notNull(),
+		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull()
+	},
+	(t) => [uniqueIndex('savings_shares_year_member_idx').on(t.yearId, t.memberId), index('savings_shares_member_idx').on(t.memberId)]
+);
+
 /**
  * The company's cost centers. An employee carries one by `code` (`employees.cost_center`); payroll freezes the
  * code and name onto each line and reports cost by it. Deactivate rather than delete: history keeps the code.
