@@ -746,7 +746,7 @@ export const payrollRunLines = pgTable(
 		/** `{ basic, overtime, holiday_premium, night_diff, allowances, other }` — @mm/hr-core's shape. */
 		earnings: jsonb('earnings').notNull(),
 		grossCentavos: bigint('gross_centavos', { mode: 'number' }).notNull(),
-		/** `{ sss_ee, philhealth_ee, pagibig_ee, withholding_tax, cash_advance, loans, tardiness_undertime, other }` */
+		/** `{ sss_ee, philhealth_ee, pagibig_ee, withholding_tax, cash_advance, loans, savings, tardiness_undertime, other }` */
 		deductions: jsonb('deductions').notNull(),
 		/** `{ sss_er, philhealth_er, pagibig_er, ecc }` — for remittance, not netted. */
 		employerContributions: jsonb('employer_contributions').notNull(),
@@ -851,6 +851,10 @@ export const employeeLoans = pgTable(
 		startPeriod: text('start_period').notNull(),
 		/** The date the agency or company actually released the loan; the first deduction month is `start_period`. */
 		releasedOn: date('released_on', { mode: 'string' }),
+		/** Savings-fund loans only: the interest inside `principal_centavos` (which stays the total to pay back). */
+		interestCentavos: bigint('interest_centavos', { mode: 'number' }).notNull().default(0),
+		/** Savings-fund loans only: the monthly rate it was released at, in hundredths of a percent. */
+		interestRateBps: integer('interest_rate_bps'),
 		/** Months the agreement runs for, when known. Informational: the balance still decides when it ends. */
 		termMonths: integer('term_months'),
 		/** 'active' | 'paused' | 'paid_off' | 'cancelled' */
@@ -884,6 +888,8 @@ export const employeeLoanPayments = pgTable(
 		voidedAt: timestamp('voided_at', { withTimezone: true }),
 		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 		voidReason: text('void_reason'),
+		/** Savings-fund loans only: a payoff, or settling a leaver. Interest stops here. */
+		stopsInterest: boolean('stops_interest').notNull().default(false),
 		/** Set when the money was taken from the employee's final pay on a separation. */
 		separationId: uuid('separation_id').references(() => separations.id, { onDelete: 'restrict' })
 	},
@@ -1174,6 +1180,144 @@ export const payrollLoanDeductions = pgTable(
 );
 
 /**
+ * A member of the employee savings fund. Payroll saves the monthly amount until the fund's target is reached.
+ * The balance is never stored: it is `savings_entries` plus what locked/released payslips saved.
+ */
+export const savingsMembers = pgTable(
+	'savings_members',
+	{
+		id: pk(),
+		organizationId: uuid('organization_id')
+			.notNull()
+			.references(() => organizations.id, { onDelete: 'restrict' }),
+		employeeId: uuid('employee_id')
+			.notNull()
+			.references(() => employees.id, { onDelete: 'restrict' }),
+		monthlyCentavos: bigint('monthly_centavos', { mode: 'number' }).notNull(),
+		/** `YYYY-MM` — the first pay month it is deducted in. */
+		startPeriod: text('start_period').notNull(),
+		/** When they signed the consent to have it deducted from pay. */
+		consentOn: date('consent_on', { mode: 'string' }).notNull(),
+		/** 'active' | 'stopped' */
+		status: text('status').notNull().default('active'),
+		statusNote: text('status_note'),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [uniqueIndex('savings_members_employee_idx').on(t.employeeId), index('savings_members_org_idx').on(t.organizationId)]
+);
+
+/** Savings moved outside payroll: what a member had before this system, and what was taken out when they left. Voided, never deleted. */
+export const savingsEntries = pgTable(
+	'savings_entries',
+	{
+		id: pk(),
+		memberId: uuid('member_id')
+			.notNull()
+			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
+		/** 'opening' adds to savings; 'offset' (used to pay their fund loan) and 'refund' (paid to them) take from it. */
+		kind: text('kind').notNull(),
+		/** Always positive; the kind says which way it goes. */
+		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull(),
+		/** When the money moved. Null on an opening amount. */
+		paidOn: date('paid_on', { mode: 'string' }),
+		separationId: uuid('separation_id').references(() => separations.id, { onDelete: 'restrict' }),
+		/** The loan payment an offset made; both are undone together. */
+		loanPaymentId: uuid('loan_payment_id').references(() => employeeLoanPayments.id, { onDelete: 'restrict' }),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		voidedAt: timestamp('voided_at', { withTimezone: true }),
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		voidReason: text('void_reason')
+	},
+	(t) => [index('savings_entries_member_idx').on(t.memberId)]
+);
+
+/** What one payslip line saved for a member. Like a loan deduction, it only counts once its batch is locked. */
+export const payrollSavingsDeductions = pgTable(
+	'payroll_savings_deductions',
+	{
+		id: pk(),
+		memberId: uuid('member_id')
+			.notNull()
+			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
+		lineId: uuid('line_id')
+			.notNull()
+			.references(() => payrollRunLines.id, { onDelete: 'cascade' }),
+		/** This cutoff's share, trimmed to the target. */
+		dueCentavos: bigint('due_centavos', { mode: 'number' }).notNull(),
+		/** What the pay could cover. A shortfall is not carried over; saving just takes longer. */
+		deductedCentavos: bigint('deducted_centavos', { mode: 'number' }).notNull(),
+		createdAt: createdAt()
+	},
+	(t) => [uniqueIndex('payroll_savings_deductions_line_idx').on(t.lineId), index('payroll_savings_deductions_member_idx').on(t.memberId)]
+);
+
+/** Costs paid out of the fund's cash, such as bank charges. They come off the interest before it is shared. Voided, never deleted. */
+export const savingsExpenses = pgTable(
+	'savings_expenses',
+	{
+		id: pk(),
+		organizationId: uuid('organization_id')
+			.notNull()
+			.references(() => organizations.id, { onDelete: 'restrict' }),
+		spentOn: date('spent_on', { mode: 'string' }).notNull(),
+		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull(),
+		note: text('note').notNull(),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		voidedAt: timestamp('voided_at', { withTimezone: true }),
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		voidReason: text('void_reason')
+	},
+	(t) => [index('savings_expenses_org_idx').on(t.organizationId, t.spentOn)]
+);
+
+/** A year whose earnings were shared out. Its figures are frozen; a mistake is voided and shared again. */
+export const savingsYears = pgTable(
+	'savings_years',
+	{
+		id: pk(),
+		organizationId: uuid('organization_id')
+			.notNull()
+			.references(() => organizations.id, { onDelete: 'restrict' }),
+		year: integer('year').notNull(),
+		interestCentavos: bigint('interest_centavos', { mode: 'number' }).notNull(),
+		expensesCentavos: bigint('expenses_centavos', { mode: 'number' }).notNull(),
+		/** Earnings of earlier years that were not shared then: late payments and corrections. May be negative. */
+		carriedCentavos: bigint('carried_centavos', { mode: 'number' }).notNull(),
+		/** interest − expenses + carried; the shares add up to exactly this. */
+		sharedCentavos: bigint('shared_centavos', { mode: 'number' }).notNull(),
+		paidOn: date('paid_on', { mode: 'string' }).notNull(),
+		createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		createdAt: createdAt(),
+		voidedAt: timestamp('voided_at', { withTimezone: true }),
+		voidedByUserId: uuid('voided_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+		voidReason: text('void_reason')
+	},
+	(t) => [uniqueIndex('savings_years_org_year_idx').on(t.organizationId, t.year).where(sql`${t.voidedAt} is null`)]
+);
+
+/** One member's frozen part of a shared year. */
+export const savingsShares = pgTable(
+	'savings_shares',
+	{
+		id: pk(),
+		yearId: uuid('year_id')
+			.notNull()
+			.references(() => savingsYears.id, { onDelete: 'cascade' }),
+		memberId: uuid('member_id')
+			.notNull()
+			.references(() => savingsMembers.id, { onDelete: 'restrict' }),
+		/** Their month-end savings of the year added up: what the share is based on. */
+		basisCentavos: bigint('basis_centavos', { mode: 'number' }).notNull(),
+		amountCentavos: bigint('amount_centavos', { mode: 'number' }).notNull()
+	},
+	(t) => [uniqueIndex('savings_shares_year_member_idx').on(t.yearId, t.memberId), index('savings_shares_member_idx').on(t.memberId)]
+);
+
+/**
  * The company's cost centers. An employee carries one by `code` (`employees.cost_center`); payroll freezes the
  * code and name onto each line and reports cost by it. Deactivate rather than delete: history keeps the code.
  */
@@ -1307,6 +1451,7 @@ export type SchedulePeriod = typeof schedulePeriods.$inferSelect;
 export type DtrSubmission = typeof dtrSubmissions.$inferSelect;
 export type EmployeeLoan = typeof employeeLoans.$inferSelect;
 export type LoanType = typeof loanTypes.$inferSelect;
+export type SavingsMember = typeof savingsMembers.$inferSelect;
 export type Announcement = typeof announcements.$inferSelect;
 export type PayrollRun = typeof payrollRuns.$inferSelect;
 export type PayrollBatch = typeof payrollBatches.$inferSelect;

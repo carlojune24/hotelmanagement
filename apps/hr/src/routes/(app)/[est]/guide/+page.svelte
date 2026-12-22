@@ -110,7 +110,7 @@
 			intro: `SSS, Pag-IBIG and company loans taken out of pay, with the balance tracked from payroll and from money received outside payroll.`,
 			items: [
 				[`How a loan is deducted`, `Each month the agreed monthly amount is taken, half in each cutoff on a twice-a-month run and all of it on a monthly run, starting from the loan's first month. Only a loan with status Active is deducted.`],
-				[`When pay cannot cover it`, `Loans are taken after tax and contributions, government loans first, from what is left, and net pay never goes below zero. Whatever could not be taken is carried into the next cutoff, capped at the remaining balance.`],
+				[`When pay cannot cover it`, `Loans are taken after tax and contributions, government loans first, from what is left, and net pay never goes below zero. A savings fund loan stops earlier, at the lowest take-home pay set in Settings → Savings fund. Whatever could not be taken is carried into the next cutoff, capped at the remaining balance.`],
 				[`Balance`, `Principal − already paid before this system − deducted by locked or released payslips − payments received outside payroll. Draft payslips do not count until locked.`],
 				[`Already paid`, `Amount paid before the system took over, entered when the loan is recorded. It counts against the principal like a deduction but is not on any payslip.`],
 				[`Payments received directly`, `Cash or transfers the employee paid straight to the lender or the company. They reduce the balance, never appear on an agency schedule, and can be voided.`],
@@ -121,6 +121,31 @@
 				[`Editing`, `The reference, monthly amount and notes can be corrected. The principal and the start month can only be changed until a locked payslip has deducted the loan.`],
 				[`Employee who left`, `A separated employee with a balance is flagged in the list. Settle it from their final pay on the Separations page, or record a payment received.`],
 				[`Printing`, `Print statement (inside a loan) lists what was owed, every amount taken or received and the balance after each. Print (on the list) prints every loan matching the current search and filters.`]
+			]
+		},
+		{
+			id: 'savings',
+			title: 'Savings',
+			intro: `The employee savings fund: a monthly amount taken from pay until each member reaches the target set under Settings → Savings fund.`,
+			items: [
+				[`Adding a member`, `Enter the monthly amount, the first month, anything saved before this system, and the date they signed the deduction consent. An employee can be a member once.`],
+				[`How it is deducted`, `Half in each cutoff on a twice-a-month run and all of it on a monthly run. It is taken last, after tax, contributions and loans, and prints on the payslip as Savings fund.`],
+				[`When pay cannot cover it`, `The fund leaves the payslip at least the lowest take-home pay set in Settings → Savings fund. Savings are reduced first, then the fund loan; other loans are still taken. A missed loan payment is carried to the next payslip; missed savings are not, so reaching the target just takes longer.`],
+				[`Balance`, `Saved before this system + saved on locked or released payslips. Draft payslips do not count until locked.`],
+				[`Reaching the target`, `The last deduction is trimmed so savings land exactly on the target, then payroll stops. Raising the target starts it again.`],
+				[`"Would save past the target" when locking`, `Two cutoffs were drafted together, or the member or target changed after generating. Regenerate the batch, then lock it.`],
+				[`Loans from the fund`, `Open a member and enter the amount. They can borrow the lowest of: a multiple of their own savings, the largest loan allowed, and the cash the fund has. One open loan at a time.`],
+				[`Interest`, `Charged each month on what is still owed, at the rate in Settings on the day it was released. Changing the rate later does not touch loans already released. A skipped or short month adds no extra interest.`],
+				[`Loan payment`, `The same as their monthly savings, or more when that would take longer than the longest term. It is deducted after all other loans and before savings.`],
+				[`Paying off early`, `Record payoff on the Savings page takes only what is owed today, so interest for the months ahead is dropped. Smaller extra payments are recorded on the Loans page: each one is charged at most one month's interest, and the rest comes off the loan.`],
+				[`Total fund`, `Members' savings + earnings not yet shared, which always equals cash to lend + what is lent out. Compare the cash with the bank account.`],
+				[`Estimated earnings`, `The interest received in a year less expenses, split by each member's month-end savings added up over that year. An estimate until the year is shared.`],
+				[`Yearly sharing`, `Once a year is over, lock its payrolls, open Savings → Yearly sharing, check the shares, then share it. The money leaves the fund and is not added to savings. Print the register for members to sign.`],
+				[`Correcting a shared year`, `Undo takes back the latest shared year so you can share it again. A payment or expense dated in a shared year is otherwise counted in the next one.`],
+				[`Fund expenses`, `Bank charges and other costs paid from the fund go under Yearly sharing. They reduce the cash and what is shared.`],
+				[`Leaving the company`, `Settle their savings on their separation page. They still get their part of that year's interest, paid when the year is shared.`],
+				[`Stopping`, `Stop saving needs a reason and keeps their money in the fund. Resume starts deductions again.`],
+				[`Correcting an amount`, `Changing "Already saved" keeps the earlier figure on record. The first month is fixed once a locked payslip has saved for them.`]
 			]
 		},
 		{
@@ -164,7 +189,8 @@
 				[`The statement`, `Four kinds of line: owed to the employee (credits), charged to the employee, cash received from the employee, and written off. Final pay covers the charges first, then whatever HR applies to loans, and what is left goes to the employee.`],
 				[`13th month`, `A pro-rated 13th month can be added as a credit, computed from locked payslips up to the last day and net of anything paid mid-year. It is refused when the person is not covered, served under a month, or has no basic pay on locked payslips yet. Anyone paid this way is not paid again in a bonus batch.`],
 				[`Loans`, `Part of the final pay can be applied to the person's loans, which records a payment received. It cannot exceed the final pay left.`],
-				[`Still owed`, `Charges that the pay cannot cover stay owed until received or written off. Unpaid loans stay owed too. Once nothing is left the separation can be cleared.`],
+				[`Savings fund`, `For a member of the fund, their savings pay their fund loan first and the rest is refunded. Final pay can then cover what the loan still owes. Lock or regenerate any draft payroll they are on first.`],
+				[`Still owed`, `Charges that the pay cannot cover stay owed until received or written off. Unpaid loans stay owed too. Once nothing is owed and their savings are settled, the separation can be cleared.`],
 				[`Printing`, `The statement prints from the separation page.`]
 			]
 		},

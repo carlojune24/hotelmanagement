@@ -33,6 +33,10 @@
 	<dl class="mt-4 grid grid-cols-2 gap-x-8 gap-y-1">
 		<div class="flex justify-between"><dt class="text-ink-muted">Loan</dt><dd>{data.loan.kindLabel}</dd></div>
 		<div class="flex justify-between"><dt class="text-ink-muted">Reference</dt><dd>{data.loan.referenceNo ?? '—'}</dd></div>
+		{#if data.loan.interest !== null}
+			<div class="flex justify-between"><dt class="text-ink-muted">Amount received</dt><dd class="tabular-nums">{money(data.loan.principal - data.loan.interest)}</dd></div>
+			<div class="flex justify-between"><dt class="text-ink-muted">Interest</dt><dd class="tabular-nums">{money(data.loan.interest)}</dd></div>
+		{/if}
 		<div class="flex justify-between"><dt class="text-ink-muted">Total to pay back</dt><dd class="tabular-nums">{money(data.loan.principal)}</dd></div>
 		<div class="flex justify-between"><dt class="text-ink-muted">Per month</dt><dd class="tabular-nums">{money(data.loan.amortization)}</dd></div>
 		<div class="flex justify-between"><dt class="text-ink-muted">First deducted</dt><dd>{monthLabel(data.loan.startPeriod)}</dd></div>

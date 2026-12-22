@@ -7,6 +7,7 @@
 	import WalletIcon from '@lucide/svelte/icons/wallet';
 	import LandmarkIcon from '@lucide/svelte/icons/landmark';
 	import HandCoinsIcon from '@lucide/svelte/icons/hand-coins';
+	import PiggyBankIcon from '@lucide/svelte/icons/piggy-bank';
 	import UserRoundXIcon from '@lucide/svelte/icons/user-round-x';
 	import GiftIcon from '@lucide/svelte/icons/gift';
 	import CirclePlusIcon from '@lucide/svelte/icons/circle-plus';
@@ -62,6 +63,7 @@ overtime: TimerIcon,
 			{ seg: 'ipcr', label: 'IPCR', icon: ClipboardCheckIcon, show: data.nav.ipcr },
 			{ seg: 'payroll', label: 'Payroll', icon: WalletIcon, show: data.nav.payroll },
 			{ seg: 'loans', label: 'Loans', icon: HandCoinsIcon, show: data.nav.loans },
+			{ seg: 'savings', label: 'Savings', icon: PiggyBankIcon, show: data.nav.savings },
 			{ seg: 'bonuses', label: 'Bonuses', icon: GiftIcon, show: data.nav.bonuses },
 			{ seg: 'pay-items', label: 'Pay items', icon: CirclePlusIcon, show: data.nav.payItems },
 			{ seg: 'reports', label: 'Reports', icon: ChartColumnIcon, show: data.nav.reports },

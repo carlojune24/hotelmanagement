@@ -19,6 +19,7 @@ import {
 	payrollLoanDeductions,
 	payrollRunLines,
 	payrollRuns,
+	payrollSavingsDeductions,
 	schedules,
 	separations
 } from '$lib/server/db/schema/index';
@@ -26,8 +27,10 @@ import { effectiveCalendar } from './calendar';
 import { getHandoff } from './dtr-submissions';
 import { appliesToCutoff, bucketsOf, type LinePayItem } from '$lib/pay-items-core';
 import { costCenterNames } from './cost-centers';
-import { allocate, byPriority, closeSettledLoans, loansDueFor, reopenSettledLoans, type LoanDue } from './loans';
+import { allocate, byPriority, closeSettledLoans, loansDueFor, overpaidFundLoans, reopenSettledLoans, type LoanDue } from './loans';
 import { parseNightDiff } from './night-diff';
+import { FUND_KIND } from '$lib/savings-core';
+import { alreadyWithdrawn, getSavingsSettings, overTarget, savingsDueFor, type SavingDue } from './savings';
 import { historiesFor, payTermsFor, type PayTerms } from './salary';
 import { agencyLabel, remittedAgenciesForBatch } from './remittance';
 
@@ -415,6 +418,8 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 		loansCentavos: 0
 	});
 	const loanDues = await loansDueFor(run, candidateIds);
+	const savingDues = await savingsDueFor(run, candidateIds);
+	const { minTakeHomeCentavos } = await getSavingsSettings(run.organizationId);
 	const ccNames = await costCenterNames(est.organizationId);
 	const histories = await historiesFor(candidateIds);
 
@@ -435,6 +440,7 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 		cost: Record<string, number>;
 		minutes: { regular: number; ot: number; night: number };
 		loans: Array<LoanDue & { deducted: number }>;
+		saving: (SavingDue & { deducted: number }) | null;
 		pay: PayTerms;
 	};
 	const built: Built[] = [];
@@ -502,13 +508,18 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 			adjustments: adjustmentsFor(emp.id),
 			...coverageInputOf(emp)
 		};
-		// Price the pay without loans first, then take each loan from what is left — net never goes below zero.
+		// Price the pay without loans first, then take each loan, then savings, from what is left.
 		let computed = computePayrollLine(lineInput);
 		const dues = loanDues.get(emp.id) ?? [];
-		const taken = allocate(dues.map((d) => d.due), computed.line.net_pay);
+		const savingDue = savingDues.get(emp.id);
+		const { taken, saved } = takeFromPay(dues, savingDue?.due ?? 0, computed.line.net_pay, minTakeHomeCentavos);
 		const loanTotal = taken.reduce((a, b) => a + b, 0);
-		if (loanTotal > 0) {
-			computed = computePayrollLine({ ...lineInput, adjustments: { ...lineInput.adjustments, loansCentavos: loanTotal } });
+		const saving = savingDue ? { ...savingDue, deducted: saved } : null;
+		if (loanTotal > 0 || saving?.deducted) {
+			computed = computePayrollLine({
+				...lineInput,
+				adjustments: { ...lineInput.adjustments, loansCentavos: loanTotal, savingsCentavos: saving?.deducted ?? 0 }
+			});
 		}
 
 		// Cost by establishment: gross split by time worked at each, remainder to the home.
@@ -531,6 +542,7 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 			cost,
 			pay,
 			loans: dues.map((d, i) => ({ ...d, deducted: taken[i] ?? 0 })),
+			saving,
 			minutes: {
 				regular: mineEntries.reduce((s, e) => s + Math.max(0, e.e.workedMinutes - e.e.otMinutes - e.e.unapprovedOtMinutes), 0),
 				ot: mineEntries.reduce((s, e) => s + e.e.otMinutes, 0),
@@ -587,7 +599,8 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 										deducted: l.deducted
 									}))
 								}
-							: {})
+							: {}),
+						...(b.saving ? { savings: { due: b.saving.due, deducted: b.saving.deducted } } : {})
 					},
 					costByEstablishment: b.cost
 				}))
@@ -605,6 +618,19 @@ export async function generateBatch(batchId: string): Promise<GenerateResult> {
 				}))
 			);
 			if (deductionRows.length) await tx.insert(payrollLoanDeductions).values(deductionRows);
+			const savingRows = built.flatMap((b) =>
+				b.saving
+					? [
+							{
+								memberId: b.saving.memberId,
+								lineId: lineOf.get(b.employee.id)!,
+								dueCentavos: b.saving.due,
+								deductedCentavos: b.saving.deducted
+							}
+						]
+					: []
+			);
+			if (savingRows.length) await tx.insert(payrollSavingsDeductions).values(savingRows);
 			// Mark each item with the line it is on (old links went with the deleted lines or are stale).
 			const applied = [...new Set(itemRows.map((i) => i.id))];
 			if (applied.length) await tx.update(payItems).set({ appliedLineId: null }).where(inArray(payItems.id, applied));
@@ -641,6 +667,18 @@ export const adjustmentSchema = z.object({
 });
 
 const centavos = (pesos: number) => Math.round(pesos * 100);
+
+/**
+ * Splits net pay over the loans (in `byPriority` order, so fund loans are last), then savings. Other loans can take
+ * all of it; the savings fund always leaves `keep`, and savings give way before the fund loan does.
+ */
+export function takeFromPay(loans: Array<{ kind: string; due: number }>, saving: number, net: number, keep: number) {
+	const dues = (fund: boolean) => loans.filter((l) => (l.kind === FUND_KIND) === fund).map((l) => l.due);
+	const others = allocate(dues(false), net);
+	const left = net - others.reduce((a, b) => a + b, 0);
+	const fund = allocate([...dues(true), saving], left - keep);
+	return { taken: [...others, ...fund.slice(0, -1)], saved: fund.at(-1)! };
+}
 
 /** Re-prices one line from the figures already stored, with Main HR's adjustments applied. */
 export async function adjustLine(input: z.infer<typeof adjustmentSchema>) {
@@ -689,18 +727,31 @@ export async function adjustLine(input: z.infer<typeof adjustmentSchema>) {
 			? adjustments.withholdingOverrideCentavos
 			: computeWithholdingTax(taxable, row.run.frequency as 'semi_monthly' | 'monthly');
 	const withholding = regularWithholding + Math.max(0, annual);
-	// Loans are fixed by the ledger at generate time, but a changed gross or deduction can leave less pay to
+	// Loans and savings are fixed at generate time, but a changed gross or deduction can leave less pay to
 	// take them from — re-fill them from what is left, in the same order.
 	const loanRows = (await db.select().from(payrollLoanDeductions).where(eq(payrollLoanDeductions.lineId, l.id))).sort(byPriority);
+	const savingRow = await db
+		.select()
+		.from(payrollSavingsDeductions)
+		.where(eq(payrollSavingsDeductions.lineId, l.id))
+		.then((r) => r.at(0));
 	const others = {
 		...stored,
 		withholding_tax: withholding,
 		cash_advance: adjustments.cashAdvanceCentavos,
 		other: adjustments.otherDeductionsCentavos
 	};
-	const withoutLoans = gross - Object.entries(others).filter(([k]) => k !== 'loans').reduce((a, [, v]) => a + v, 0);
-	const taken = allocate(loanRows.map((r) => r.dueCentavos), withoutLoans);
-	const deductions = { ...others, loans: taken.reduce((a, b) => a + b, 0) };
+	const withoutLoans =
+		gross - Object.entries(others).filter(([k]) => k !== 'loans' && k !== 'savings').reduce((a, [, v]) => a + v, 0);
+	const { minTakeHomeCentavos } = await getSavingsSettings(row.run.organizationId);
+	const { taken, saved } = takeFromPay(
+		loanRows.map((r) => ({ kind: r.kind, due: r.dueCentavos })),
+		savingRow?.dueCentavos ?? 0,
+		withoutLoans,
+		minTakeHomeCentavos
+	);
+	const loanTotal = taken.reduce((a, b) => a + b, 0);
+	const deductions = { ...others, loans: loanTotal, savings: saved };
 	const net = gross - Object.values(deductions).reduce((a, b) => a + b, 0);
 
 	const loanDetail = (detail as { loans?: Array<{ loanId: string; kind: string; label: string; due: number; deducted: number }> }).loans;
@@ -720,7 +771,8 @@ export async function adjustLine(input: z.infer<typeof adjustmentSchema>) {
 					nonTaxableCentavos: nonTaxable,
 					annualTaxAdjustmentCentavos: annual,
 					regularWithholdingCentavos: regularWithholding,
-					...(loanDetail ? { loans: loanDetail.map((d) => ({ ...d, deducted: takenByLoan.get(d.loanId) ?? 0 })) } : {})
+					...(loanDetail ? { loans: loanDetail.map((d) => ({ ...d, deducted: takenByLoan.get(d.loanId) ?? 0 })) } : {}),
+					...(savingRow ? { savings: { due: savingRow.dueCentavos, deducted: saved } } : {})
 				},
 				updatedAt: new Date()
 			})
@@ -730,6 +782,12 @@ export async function adjustLine(input: z.infer<typeof adjustmentSchema>) {
 				.update(payrollLoanDeductions)
 				.set({ deductedCentavos: taken[i] ?? 0 })
 				.where(eq(payrollLoanDeductions.id, r.id));
+		}
+		if (savingRow) {
+			await tx
+				.update(payrollSavingsDeductions)
+				.set({ deductedCentavos: saved })
+				.where(eq(payrollSavingsDeductions.id, savingRow.id));
 		}
 	});
 	return { net, gross };
@@ -752,6 +810,14 @@ export async function lockBatch(batchId: string, userId: string | null) {
 		throw new PayrollError('Confirm the statutory rates for this period before locking.');
 	}
 	if (!row.batch.generatedAt) throw new PayrollError('Generate the payroll before locking it.');
+	const overpaid = await overpaidFundLoans(batchId);
+	if (overpaid.length) {
+		throw new PayrollError(`This payroll would take more than the savings fund loan still owed by ${overpaid.join('; ')}. Regenerate it, then lock.`);
+	}
+	const over = await overTarget(batchId, row.run.organizationId);
+	if (over.length) {
+		throw new PayrollError(`This payroll would save past the savings target for ${over.join('; ')}. Regenerate it, then lock.`);
+	}
 	await db
 		.update(payrollBatches)
 		.set({ status: 'locked', lockedByUserId: userId, lockedAt: new Date(), updatedAt: new Date() })
@@ -766,6 +832,10 @@ export async function unlockBatch(batchId: string) {
 		throw new PayrollError(
 			`This month's ${remitted.map((a) => agencyLabel(a)).join(', ')} remittance is already marked as paid, so this batch can't be reopened. Reopen the remittance first.`
 		);
+	}
+	const settled = await alreadyWithdrawn(batchId);
+	if (settled.length) {
+		throw new PayrollError(`The savings of ${settled.join('; ')} were already settled when they left. Undo that on their separation first.`);
 	}
 	const [row] = await db
 		.update(payrollBatches)

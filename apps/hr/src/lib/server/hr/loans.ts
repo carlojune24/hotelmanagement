@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db/index';
 import { businessDateFor } from '$lib/server/time';
@@ -14,11 +14,20 @@ import {
 	payrollLoanDeductions,
 	payrollRunLines,
 	payrollRuns,
+	savingsEntries,
 	users,
 	type EmployeeLoan
 } from '$lib/server/db/schema/index';
 
+import { FUND_KIND, amountLent, monthsAfter, replayLoan, type FundPayment } from '$lib/savings-core';
+
+export { monthsAfter };
+
 export class LoanError extends Error {}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const peso = (c: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(c / 100);
 
 // ---------------------------------------------------------------------------
 // Types — Main HR's list (HR → Settings); the six below are only the starting set
@@ -45,12 +54,10 @@ const DEFAULT_TYPES: Array<{ key: string; name: string; remitTo: RemitTo }> = [
 	{ key: 'company', name: 'Company loan', remitTo: 'none' }
 ];
 
-/** Government loans are taken out of pay before others when pay falls short; ties fall back to the id. */
-const rankOf = (agency: string | null) => (!agency ? 2 : agency.startsWith('loan:') ? 1 : 0);
-export const byPriority = (
-	a: { agency: string | null; loanId: string },
-	b: { agency: string | null; loanId: string }
-) => rankOf(a.agency) - rankOf(b.agency) || a.loanId.localeCompare(b.loanId);
+/** When pay falls short: government loans first, then lenders, company loans, and savings-fund loans last. */
+type Ranked = { agency: string | null; kind: string; loanId: string };
+const rankOf = (l: Ranked) => (l.kind === FUND_KIND ? 3 : !l.agency ? 2 : l.agency.startsWith('loan:') ? 1 : 0);
+export const byPriority = (a: Ranked, b: Ranked) => rankOf(a) - rankOf(b) || a.loanId.localeCompare(b.loanId);
 
 export async function listLoanTypes(organizationId: string) {
 	let rows = await db.select().from(loanTypes).where(eq(loanTypes.organizationId, organizationId));
@@ -109,6 +116,9 @@ export async function updateLoanType(
 		.where(and(eq(loanTypes.id, id), eq(loanTypes.organizationId, organizationId)))
 		.then((r) => r.at(0));
 	if (!current) throw new LoanError('That loan type does not exist.');
+	if (current.key === FUND_KIND && (input.remitTo !== 'none' || !input.active)) {
+		throw new LoanError('This type belongs to the savings fund. Only its name can change.');
+	}
 	const others = await listLoanTypes(organizationId);
 	if (others.some((t) => t.id !== id && t.name.toLowerCase() === input.name.toLowerCase())) {
 		throw new LoanError('A loan type with that name already exists.');
@@ -220,6 +230,53 @@ async function paidOutsideByLoan(loanIds: string[]): Promise<Map<string, number>
 	return new Map(rows.map((r) => [r.loanId, Number(r.total)]));
 }
 
+/** Every payment that counts on savings-fund loans, in the order it was paid. */
+export async function fundPayments(loanIds: string[], on: Pick<typeof db, 'select'> = db): Promise<Map<string, Array<FundPayment & { date: string }>>> {
+	const out = new Map<string, Array<FundPayment & { date: string }>>();
+	if (loanIds.length === 0) return out;
+	const payroll = await on
+		.select({ loanId: payrollLoanDeductions.loanId, date: payrollRuns.payDate, amount: payrollLoanDeductions.deductedCentavos })
+		.from(payrollLoanDeductions)
+		.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollLoanDeductions.lineId))
+		.innerJoin(payrollBatches, eq(payrollBatches.id, payrollRunLines.batchId))
+		.innerJoin(payrollRuns, eq(payrollRuns.id, payrollRunLines.runId))
+		.where(and(inArray(payrollLoanDeductions.loanId, loanIds), finalOnly))
+		.orderBy(asc(payrollRuns.payDate), asc(payrollRuns.cutoffEnd));
+	const direct = await on
+		.select({
+			loanId: employeeLoanPayments.loanId,
+			date: employeeLoanPayments.paidOn,
+			amount: employeeLoanPayments.amountCentavos,
+			final: employeeLoanPayments.stopsInterest
+		})
+		.from(employeeLoanPayments)
+		.where(and(inArray(employeeLoanPayments.loanId, loanIds), isNull(employeeLoanPayments.voidedAt)))
+		.orderBy(asc(employeeLoanPayments.paidOn), asc(employeeLoanPayments.createdAt));
+	const add = (loanId: string, p: FundPayment & { date: string }) => out.set(loanId, [...(out.get(loanId) ?? []), p]);
+	for (const p of payroll) add(p.loanId, { date: p.date, amount: p.amount, kind: 'payroll' });
+	for (const p of direct) add(p.loanId, { date: p.date, amount: p.amount, kind: p.final ? 'final' : 'direct' });
+	// The sort is stable, so payroll comes before a direct payment of the same day.
+	for (const list of out.values()) list.sort((a, b) => a.date.localeCompare(b.date));
+	return out;
+}
+
+/**
+ * Brings the total to pay back of savings-fund loans in line with their payments: an extra payment or a payoff lowers
+ * the interest, and taking one back raises it again. Runs whenever a payment starts or stops counting.
+ */
+async function refreshFundLoans(loanIds: string[], on: Pick<typeof db, 'select' | 'update'> = db) {
+	const loans = await on.select().from(employeeLoans).where(and(inArray(employeeLoans.id, loanIds), eq(employeeLoans.kind, FUND_KIND)));
+	const payments = await fundPayments(loans.map((l) => l.id), on);
+	for (const l of loans) {
+		const principalCentavos = replayLoan(l, payments.get(l.id) ?? []).total;
+		if (principalCentavos === l.principalCentavos) continue;
+		await on
+			.update(employeeLoans)
+			.set({ principalCentavos, interestCentavos: principalCentavos - amountLent(l) })
+			.where(eq(employeeLoans.id, l.id));
+	}
+}
+
 export interface LoanRow extends EmployeeLoan {
 	employeeName: string;
 	employeeNo: string;
@@ -230,6 +287,8 @@ export interface LoanRow extends EmployeeLoan {
 	/** Received outside payroll. */
 	paidOutsideCentavos: number;
 	balanceCentavos: number;
+	/** What clears it today: the balance, less interest not yet earned on a savings-fund loan. */
+	payoffCentavos: number;
 }
 
 export interface LoanQuery {
@@ -290,10 +349,15 @@ export async function listLoans(organizationId: string, o: LoanQuery = {}): Prom
 		.orderBy(asc(employees.lastName), asc(employees.firstName), desc(employeeLoans.createdAt), asc(employeeLoans.id));
 	const rows = await (o.page ? query.limit(o.page.size).offset(o.page.offset) : query);
 	const ids = rows.map((r) => r.loan.id);
-	const [deducted, outside] = await Promise.all([deductedByLoan(ids), paidOutsideByLoan(ids)]);
+	const [deducted, outside, payments] = await Promise.all([
+		deductedByLoan(ids),
+		paidOutsideByLoan(ids),
+		fundPayments(rows.filter((r) => r.loan.kind === FUND_KIND).map((r) => r.loan.id))
+	]);
 	return rows.map((r) => {
 		const d = deducted.get(r.loan.id) ?? 0;
 		const o = outside.get(r.loan.id) ?? 0;
+		const balance = Math.max(0, r.loan.principalCentavos - r.loan.alreadyPaidCentavos - d - o);
 		return {
 			...r.loan,
 			employeeName: `${r.last}, ${r.first}`,
@@ -302,7 +366,8 @@ export async function listLoans(organizationId: string, o: LoanQuery = {}): Prom
 			separatedOn: r.separatedOn,
 			deductedCentavos: d,
 			paidOutsideCentavos: o,
-			balanceCentavos: Math.max(0, r.loan.principalCentavos - r.loan.alreadyPaidCentavos - d - o)
+			balanceCentavos: balance,
+			payoffCentavos: r.loan.kind === FUND_KIND ? replayLoan(r.loan, payments.get(r.loan.id) ?? []).owed : balance
 		};
 	});
 }
@@ -340,6 +405,7 @@ export async function loanableEmployees(organizationId: string) {
 // ---------------------------------------------------------------------------
 
 export async function createLoan(organizationId: string, input: z.infer<typeof loanFormSchema>, userId: string | null) {
+	if (input.kind === FUND_KIND) throw new LoanError('Lend from the savings fund on the Savings page, where the limits are checked.');
 	const principal = centavos(input.principal);
 	const amortization = centavos(input.amortization);
 	const alreadyPaid = centavos(input.alreadyPaid ?? 0);
@@ -390,6 +456,7 @@ async function getLoan(organizationId: string, loanId: string) {
 export async function editLoan(organizationId: string, input: z.infer<typeof loanEditSchema>) {
 	const loan = await getLoan(organizationId, input.loanId);
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('A closed loan cannot be edited.');
+	if (loan.kind === FUND_KIND) throw new LoanError('The terms of a savings fund loan are fixed when it is released.');
 	const principal = input.principal === undefined ? loan.principalCentavos : centavos(input.principal);
 	const startPeriod = input.startPeriod ?? loan.startPeriod;
 	const amortization = centavos(input.amortization);
@@ -445,6 +512,15 @@ export async function setLoanStatus(organizationId: string, input: z.infer<typeo
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('This loan is already closed.');
 	if ((input.to === 'cancelled' || input.to === 'paid_off') && !input.note) {
 		throw new LoanError('Say why it is being closed — the reason is kept with the loan.');
+	}
+	if (loan.kind === FUND_KIND && input.to === 'paid_off') {
+		throw new LoanError('Record the money received to close a savings fund loan.');
+	}
+	if (loan.kind === FUND_KIND && input.to === 'cancelled') {
+		const [d, o] = await Promise.all([deductedByLoan([loan.id]), paidOutsideByLoan([loan.id])]);
+		if ((d.get(loan.id) ?? 0) + (o.get(loan.id) ?? 0) > 0) {
+			throw new LoanError('Part of this loan is already paid, so it cannot be cancelled.');
+		}
 	}
 	if (input.to === loan.status) return loan;
 	const [row] = await db
@@ -676,6 +752,27 @@ export async function loansDueFor(
 	return out;
 }
 
+/**
+ * Savings-fund borrowers a draft batch would take too much from: the loan was paid off, cancelled or paid down
+ * after the draft was generated. The fund's cash and earnings must match its loans, so locking checks again.
+ */
+export async function overpaidFundLoans(batchId: string): Promise<string[]> {
+	const rows = await db
+		.select({ loan: employeeLoans, name: payrollRunLines.employeeName, deducted: payrollLoanDeductions.deductedCentavos })
+		.from(payrollLoanDeductions)
+		.innerJoin(payrollRunLines, eq(payrollRunLines.id, payrollLoanDeductions.lineId))
+		.innerJoin(employeeLoans, eq(employeeLoans.id, payrollLoanDeductions.loanId))
+		.where(and(eq(payrollRunLines.batchId, batchId), eq(payrollLoanDeductions.kind, FUND_KIND), sql`${payrollLoanDeductions.deductedCentavos} > 0`));
+	const ids = rows.map((r) => r.loan.id);
+	const [deducted, outside] = await Promise.all([deductedByLoan(ids), paidOutsideByLoan(ids)]);
+	return rows
+		.filter(({ loan, deducted: now }) => {
+			const left = loan.principalCentavos - (deducted.get(loan.id) ?? 0) - (outside.get(loan.id) ?? 0);
+			return loan.status === 'cancelled' || now > left;
+		})
+		.map((r) => r.name);
+}
+
 /** Closes any loan whose balance is now zero — called when a batch is locked. */
 export async function closeSettledLoans(batchId: string) {
 	const rows = await db
@@ -685,6 +782,7 @@ export async function closeSettledLoans(batchId: string) {
 		.where(eq(payrollRunLines.batchId, batchId));
 	const ids = [...new Set(rows.map((r) => r.loanId))];
 	if (ids.length === 0) return;
+	await refreshFundLoans(ids);
 	const loans = await db.select().from(employeeLoans).where(and(inArray(employeeLoans.id, ids), eq(employeeLoans.status, 'active')));
 	const deducted = await deductedByLoan(loans.map((l) => l.id));
 	const outside = await paidOutsideByLoan(loans.map((l) => l.id));
@@ -706,6 +804,7 @@ export async function reopenSettledLoans(batchId: string) {
 		.where(eq(payrollRunLines.batchId, batchId));
 	const ids = [...new Set(rows.map((r) => r.loanId))];
 	if (ids.length === 0) return;
+	await refreshFundLoans(ids);
 	const loans = await db
 		.select()
 		.from(employeeLoans)
@@ -721,13 +820,6 @@ export async function reopenSettledLoans(batchId: string) {
 // ---------------------------------------------------------------------------
 // Schedule: is a loan on track, and when does it end?
 // ---------------------------------------------------------------------------
-
-/** `YYYY-MM` plus `n` months (n may be negative). */
-export function monthsAfter(ym: string, n: number): string {
-	const [y, m] = ym.split('-').map(Number);
-	const i = y! * 12 + (m! - 1) + n;
-	return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
-}
 
 /**
  * What the agreed monthly amount says should have been paid by the start of `thisMonth` against what
@@ -820,25 +912,39 @@ export async function addPayment(
 	organizationId: string,
 	input: z.infer<typeof paymentSchema>,
 	userId: string | null,
-	opts: { separationId?: string } = {}
+	/** `within` runs in the payment's own transaction, so what it writes stands or falls with the payment. */
+	opts: { separationId?: string; within?: (tx: Tx, paymentId: string) => Promise<void> } = {}
 ) {
 	const loan = await getLoan(organizationId, input.loanId);
 	if (loan.status === 'paid_off' || loan.status === 'cancelled') throw new LoanError('This loan is closed.');
 	const amount = centavos(input.amount);
 	if (input.paidOn > businessDateFor('Asia/Manila')) throw new LoanError('A payment cannot be dated in the future.');
-	if (amount > (await balanceOf(loan))) throw new LoanError('That is more than the balance still owed.');
-	const [payment] = await db
-		.insert(employeeLoanPayments)
-		.values({
-			loanId: loan.id,
-			paidOn: input.paidOn,
-			amountCentavos: amount,
-			note: input.note || null,
-			createdByUserId: userId,
-			separationId: opts.separationId ?? null
-		})
-		.returning();
-	if ((await balanceOf(loan)) === 0) {
+	const balance = await balanceOf(loan);
+	if (amount > balance) throw new LoanError('That is more than the balance still owed.');
+	let stopsInterest = false;
+	if (loan.kind === FUND_KIND) {
+		const payoff = replayLoan(loan, (await fundPayments([loan.id])).get(loan.id) ?? []).owed;
+		if (amount > payoff) throw new LoanError(`${peso(payoff)} pays off this loan today, because interest not yet earned is dropped.`);
+		stopsInterest = amount === payoff || !!opts.separationId || !!opts.within;
+	}
+	const payment = await db.transaction(async (tx) => {
+		const [row] = await tx
+			.insert(employeeLoanPayments)
+			.values({
+				loanId: loan.id,
+				paidOn: input.paidOn,
+				amountCentavos: amount,
+				note: input.note || null,
+				createdByUserId: userId,
+				stopsInterest,
+				separationId: opts.separationId ?? null
+			})
+			.returning();
+		await opts.within?.(tx, row!.id);
+		await refreshFundLoans([loan.id], tx);
+		return row;
+	});
+	if ((await balanceOf(await getLoan(organizationId, loan.id))) === 0) {
 		await db
 			.update(employeeLoans)
 			.set({ status: 'paid_off', statusNote: 'Fully paid.', updatedAt: new Date() })
@@ -847,16 +953,33 @@ export async function addPayment(
 	return { loan, payment: payment! };
 }
 
-export async function voidPayment(organizationId: string, input: z.infer<typeof voidPaymentSchema>, userId: string | null) {
+export async function voidPayment(
+	organizationId: string,
+	input: z.infer<typeof voidPaymentSchema>,
+	userId: string | null,
+	opts: { within?: (tx: Tx) => Promise<void> } = {}
+) {
 	const payment = await db.select().from(employeeLoanPayments).where(eq(employeeLoanPayments.id, input.paymentId)).then((r) => r.at(0));
 	if (!payment) throw new LoanError('That payment does not exist.');
 	const loan = await getLoan(organizationId, payment.loanId);
 	if (payment.voidedAt) throw new LoanError('That payment is already voided.');
-	await db
-		.update(employeeLoanPayments)
-		.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
-		.where(eq(employeeLoanPayments.id, payment.id));
-	if (loan.status === 'paid_off' && loan.statusNote && SETTLED_NOTES.includes(loan.statusNote) && (await balanceOf(loan)) > 0) {
+	if (!opts.within) {
+		const fromSavings = await db
+			.select({ id: savingsEntries.id })
+			.from(savingsEntries)
+			.where(and(eq(savingsEntries.loanPaymentId, payment.id), isNull(savingsEntries.voidedAt)))
+			.limit(1);
+		if (fromSavings.length) throw new LoanError('This payment came from their savings. Undo it on their separation page.');
+	}
+	await db.transaction(async (tx) => {
+		await tx
+			.update(employeeLoanPayments)
+			.set({ voidedAt: new Date(), voidedByUserId: userId, voidReason: input.reason })
+			.where(eq(employeeLoanPayments.id, payment.id));
+		await opts.within?.(tx);
+		await refreshFundLoans([loan.id], tx);
+	});
+	if (loan.status === 'paid_off' && loan.statusNote && SETTLED_NOTES.includes(loan.statusNote) && (await balanceOf(await getLoan(organizationId, loan.id))) > 0) {
 		await db
 			.update(employeeLoans)
 			.set({ status: 'active', statusNote: null, updatedAt: new Date() })

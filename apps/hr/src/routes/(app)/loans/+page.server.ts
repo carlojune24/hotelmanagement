@@ -37,6 +37,7 @@ import {
 	voidPayment,
 	voidPaymentSchema
 } from '$lib/server/hr/loans';
+import { FUND_KIND } from '$lib/savings-core';
 import { UploadValidationError } from '$lib/server/uploads';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -138,6 +139,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		employeeNo: l.employeeNo,
 		kind: l.kind,
 		kindLabel: typeByKey.get(l.kind)?.name ?? l.kind,
+		/** Lent by the savings fund: its terms are fixed, and it is created and paid off from Savings. */
+		fund: l.kind === FUND_KIND,
+		payoff: l.payoffCentavos,
 		remitted: (typeByKey.get(l.kind)?.remitTo ?? 'none') !== 'none',
 		referenceNo: l.referenceNo,
 		principal: l.principalCentavos,
@@ -173,7 +177,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		/** Everything, for the filter. */
 		kinds: types.map((t) => ({ value: t.key, label: t.active ? t.name : `${t.name} (retired)` })),
 		/** Only active types can be chosen for a new loan. */
-		newKinds: types.filter((t) => t.active).map((t) => ({ value: t.key, label: t.name })),
+		newKinds: types.filter((t) => t.active && t.key !== FUND_KIND).map((t) => ({ value: t.key, label: t.name })),
 		openId,
 		history,
 		skips,

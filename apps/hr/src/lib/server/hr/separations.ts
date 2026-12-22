@@ -14,7 +14,10 @@ import {
 	users
 } from '$lib/server/db/schema/index';
 import { businessDateFor } from '$lib/server/time';
+import { FUND_KIND } from '$lib/savings-core';
 import { LoanError, addPayment, listLoanTypes, listLoans } from './loans';
+import { SavingsError, listMembers } from './savings';
+import { leaverSavings, settleSavings, undoWithdrawal, type settleSchema, type voidSchema } from './savings-fund';
 import { paidAlready } from './bonuses';
 import { setThirteenthMonthCovered, thirteenthMonthFor } from './thirteenth-month';
 
@@ -241,7 +244,7 @@ function totalsFor(
 		receipts: sum('receipt'),
 		writeoffs: sum('writeoff'),
 		loanApplied: g.applied.filter((a) => a.separationId === sepId && !a.voidedAt).reduce((t, a) => t + a.amountCentavos, 0),
-		loanOwed: g.loans.filter((l) => l.employeeId === employeeId && isOpenLoan(l)).reduce((t, l) => t + l.balanceCentavos, 0)
+		loanOwed: g.loans.filter((l) => l.employeeId === employeeId && isOpenLoan(l)).reduce((t, l) => t + l.payoffCentavos, 0)
 	});
 }
 
@@ -279,11 +282,13 @@ export async function listSeparations(organizationId: string): Promise<Separatio
 		.innerJoin(establishments, eq(establishments.id, employeeAssignments.establishmentId))
 		.where(and(inArray(employeeAssignments.employeeId, rows.map((r) => r.s.employeeId)), eq(employeeAssignments.isPrimary, true)));
 	const homeOf = new Map(home.map((h) => [h.employeeId, h.name]));
+	const savingsOf = new Map((await listMembers(organizationId)).map((m) => [m.employeeId, m.balanceCentavos]));
 
 	return rows.map((r) => {
 		const t = totalsFor(r.s.id, r.s.employeeId, g);
 		const list = clearance.filter((c) => c.separationId === r.s.id);
 		const steps = [t.payToEmployee === 0 || !!r.s.finalPayPaidOn, t.stillOwed === 0, list.length > 0 && list.every((c) => c.doneAt)];
+		if (savingsOf.has(r.s.employeeId)) steps.push(savingsOf.get(r.s.employeeId)! <= 0);
 		return {
 			id: r.s.id,
 			employeeId: r.s.employeeId,
@@ -305,7 +310,8 @@ export async function listSeparations(organizationId: string): Promise<Separatio
 export async function getSeparation(organizationId: string, id: string) {
 	await syncSeparatedStatus(organizationId);
 	const sep = await getRow(organizationId, id);
-	const [emp, g, clearance, types] = await Promise.all([
+	const [savings, emp, g, clearance, types] = await Promise.all([
+		leaverSavings(organizationId, sep.employeeId),
 		db.select().from(employees).where(eq(employees.id, sep.employeeId)).then((r) => r.at(0)!),
 		gather(organizationId, [sep.id], [sep.employeeId]),
 		db.select().from(separationClearance).where(eq(separationClearance.separationId, sep.id)).orderBy(asc(separationClearance.sortOrder)),
@@ -335,7 +341,9 @@ export async function getSeparation(organizationId: string, id: string) {
 			label: nameOf.get(l.kind) ?? l.kind,
 			referenceNo: l.referenceNo,
 			status: l.status,
-			balance: l.balanceCentavos,
+			balance: l.payoffCentavos,
+			/** Their savings pay a fund loan before final pay does. */
+			savingsFirst: l.kind === FUND_KIND && (savings?.savings ?? 0) > 0,
 			monthly: l.amortizationCentavos
 		}))
 		.filter((l) => l.balance > 0);
@@ -344,6 +352,8 @@ export async function getSeparation(organizationId: string, id: string) {
 	const steps = {
 		finalPay: totals.payToEmployee === 0 || !!sep.finalPayPaidOn,
 		nothingOwed: totals.stillOwed === 0,
+		/** Null for someone who was never a member of the savings fund. */
+		savings: savings ? savings.savings === 0 && savings.drafts === 0 : null,
 		checklist: clearance.length > 0 && clearance.every((c) => c.doneAt)
 	};
 	return {
@@ -379,6 +389,7 @@ export async function getSeparation(organizationId: string, id: string) {
 			voidedAt: a.voidedAt
 		})),
 		loans,
+		savings,
 		clearance: clearance.map((c) => ({ id: c.id, label: c.label, doneAt: c.doneAt })),
 		totals,
 		thirteenth: {
@@ -389,7 +400,7 @@ export async function getSeparation(organizationId: string, id: string) {
 			addedAmount: thirteenthLine?.amountCentavos ?? null
 		},
 		steps,
-		canClear: sep.status === 'in_process' && steps.finalPay && steps.nothingOwed && steps.checklist
+		canClear: sep.status === 'in_process' && steps.finalPay && steps.nothingOwed && steps.savings !== false && steps.checklist
 	};
 }
 
@@ -532,6 +543,9 @@ export async function applyToLoan(organizationId: string, input: z.infer<typeof 
 	if (!loan || loan.employeeId !== sep.employeeId || loan.organizationId !== organizationId) {
 		throw new SeparationError('That loan does not belong to this person.');
 	}
+	if (loan.kind === FUND_KIND && ((await leaverSavings(organizationId, sep.employeeId))?.savings ?? 0) > 0) {
+		throw new SeparationError('Settle their savings first. They pay this loan before final pay does.');
+	}
 	const t = await totalsOf(organizationId, sep);
 	if (centavos(input.amount) > t.payToEmployee) {
 		throw new SeparationError(
@@ -549,6 +563,32 @@ export async function applyToLoan(organizationId: string, input: z.infer<typeof 
 		if (e instanceof LoanError) throw new SeparationError(e.message);
 		throw e;
 	}
+}
+
+async function openRow(organizationId: string, id: string) {
+	const sep = await getRow(organizationId, id);
+	if (sep.status === 'cleared') throw new SeparationError('This separation is already cleared.');
+	return sep;
+}
+
+/** The fund's own refusals read the same on this page. */
+async function asSeparation<T>(run: Promise<T>): Promise<T> {
+	try {
+		return await run;
+	} catch (e) {
+		if (e instanceof SavingsError || e instanceof LoanError) throw new SeparationError(e.message);
+		throw e;
+	}
+}
+
+export async function settleLeaverSavings(organizationId: string, id: string, input: z.infer<typeof settleSchema>, userId: string | null) {
+	const sep = await openRow(organizationId, id);
+	return asSeparation(settleSavings(organizationId, { separationId: sep.id, employeeId: sep.employeeId }, input, userId));
+}
+
+export async function undoLeaverSavings(organizationId: string, id: string, input: z.infer<typeof voidSchema>, userId: string | null) {
+	const sep = await openRow(organizationId, id);
+	return asSeparation(undoWithdrawal(organizationId, sep.id, input, userId));
 }
 
 /** Adds the pro-rated 13th month (PD 851) to the statement as a credit, computed from final payslips. */
@@ -644,6 +684,7 @@ export async function clearSeparation(organizationId: string, id: string, userId
 	const missing: string[] = [];
 	if (!view.steps.finalPay) missing.push('hand over the final pay');
 	if (!view.steps.nothingOwed) missing.push('settle or write off what is still owed');
+	if (view.steps.savings === false) missing.push('settle their savings');
 	if (!view.steps.checklist) missing.push('finish the clearance checklist');
 	if (missing.length > 0) throw new SeparationError(`Cannot clear yet: ${missing.join(', ')}.`);
 	await db

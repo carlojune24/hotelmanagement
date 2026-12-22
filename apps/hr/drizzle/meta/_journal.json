@@ -232,6 +232,41 @@
       "when": 1797210065700,
       "tag": "0032_ipcr",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797839177306,
+      "tag": "0033_savings_fund",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797839995699,
+      "tag": "0034_savings_fund_loans",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797840952219,
+      "tag": "0035_savings_yearly_sharing",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797842967213,
+      "tag": "0036_savings_leavers",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797854789139,
+      "tag": "0037_fund_loan_extra_payments",
+      "breakpoints": true
     }
   ]
 }

@@ -67,6 +67,7 @@ import {
 	getClearanceTemplate,
 	saveClearanceTemplate
 } from '$lib/server/hr/separations';
+import { getSavingsSettings, saveSavingsSettings, savingsSettingsForm } from '$lib/server/hr/savings';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -89,6 +90,7 @@ const estTypes = await listEstablishmentTypes(org.id);
 		dayFactor: await getDayFactor(org.id),
 		factors: DAY_FACTORS.map((f) => ({ value: f, label: FACTOR_LABEL[f]! })),
 		clearanceItems,
+		savings: await getSavingsSettings(org.id),
 		logoUrl: logoUrlFor(org.config),
 		costCenters: await listCostCenters(org.id),
 		clearanceDefaults: DEFAULT_CLEARANCE,
@@ -343,6 +345,24 @@ export const actions: Actions = {
 			if (e instanceof EmailSettingsError) return fail(400, { error: e.message });
 			throw e;
 		}
+	},
+
+	saveSavings: async ({ request, locals }) => {
+		requireCap(locals.user, locals.access, 'payroll:*');
+		const parsed = savingsSettingsForm.safeParse(await fd(request));
+		if (!parsed.success) return fail(400, { error: parsed.error.issues[0]?.message ?? 'Check the fund rules.' });
+		const org = await getOrganization();
+		const before = await getSavingsSettings(org.id);
+		const after = await saveSavingsSettings(org.id, parsed.data);
+		await writeAudit({
+			actor: locals.user,
+			action: 'savings.settings',
+			entityType: 'organization',
+			entityId: org.id,
+			before,
+			after
+		});
+		return { ok: 'Fund rules saved. Regenerate any draft payroll to apply a new target.' };
 	},
 
 	saveRemittance: async ({ request, locals }) => {

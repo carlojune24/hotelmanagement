@@ -19,9 +19,12 @@ import {
 	markFinalPayPaid,
 	setEntitlement,
 	setLastDay,
+	settleLeaverSavings,
 	toggleClearance,
+	undoLeaverSavings,
 	voidItem
 } from '$lib/server/hr/separations';
+import { settleSchema, voidSchema } from '$lib/server/hr/savings-fund';
 import { businessDateFor } from '$lib/server/time';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -130,6 +133,30 @@ export const actions: Actions = {
 			if (!p.success) throw bad(p.error.issues[0]?.message ?? 'Say why this is undone.');
 			await voidPayment(org, p.data, userId);
 			return { ok: 'Undone. The amount is back in final pay.', audit: 'separation.loan_undo', after: { reason: p.data.reason } };
+		}),
+
+	settleSavings: (event) =>
+		act(event, async (org, d, userId) => {
+			const p = settleSchema.safeParse(d);
+			if (!p.success) throw bad(p.error.issues[0]?.message ?? 'Check the date.');
+			const r = await settleLeaverSavings(org, event.params.id, p.data, userId);
+			return {
+				ok: 'Savings settled.',
+				audit: 'separation.savings_settle',
+				after: { paidOn: p.data.paidOn, loanCentavos: r.offset, refundCentavos: r.refund }
+			};
+		}),
+
+	undoSavings: (event) =>
+		act(event, async (org, d, userId) => {
+			const p = voidSchema.safeParse(d);
+			if (!p.success) throw bad(p.error.issues[0]?.message ?? 'Say why this is undone.');
+			const x = await undoLeaverSavings(org, event.params.id, p.data, userId);
+			return {
+				ok: 'Undone. The amount is back in their savings.',
+				audit: 'separation.savings_undo',
+				after: { kind: x.kind, amountCentavos: x.amountCentavos, reason: p.data.reason }
+			};
 		}),
 
 	paid: (event) =>
