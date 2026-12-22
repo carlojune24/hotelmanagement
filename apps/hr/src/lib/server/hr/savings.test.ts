@@ -141,6 +141,12 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 	it('adds a member once, with what they saved before, and only in their own company', async () => {
 		const input = { employeeId: ana, monthly: 100, opening: 49_880, startPeriod: '2026-04', consentOn: '2026-03-15' };
 		await expect(S.addMember('00000000-0000-4000-8000-000000000001', input, null)).rejects.toThrow(/does not exist/);
+		await expect(S.addMember(org, { ...input, opening: 50_000.01 }, null)).rejects.toThrow(/at most the ₱50,000.00 target/);
+		expect(S.memberFormSchema.safeParse({ ...input, consentOn: '2999-01-01' }).error?.issues[0]?.message).toMatch(/cannot be in the future/);
+		expect(S.memberFormSchema.safeParse({ ...input, monthly: 'abc' }).error?.issues[0]?.message).toBe('Enter the monthly amount.');
+		expect(S.savingsSettingsForm.safeParse({ target: 50_000, interest: 1, maxLoan: 50_000, multiple: 'abc', maxTerm: 24, minTakeHome: 1_000 }).error?.issues[0]?.message).toBe(
+			'Enter how many times their savings a member can borrow.'
+		);
 		memberId = (await S.addMember(org, input, null)).member.id;
 		await expect(S.addMember(org, input, null)).rejects.toThrow(/already a member/);
 		expect(await balance()).toBe(4_988_000);
@@ -232,6 +238,10 @@ describe.skipIf(!hasDb)('savings through payroll (live DB)', async () => {
 		expect((await line(batch2)).saving).toEqual({ due: 3_000, deducted: 3_000 });
 		await P.lockBatch(batch2, null);
 		expect(await balance()).toBe(5_000_000);
+		// ₱50 came from payroll, so the opening figure can be corrected up to ₱49,950 only.
+		await expect(S.editMember(org, { memberId, monthly: 100, opening: 49_960, consentOn: '2026-03-15' }, null)).rejects.toThrow(
+			/at most ₱49,950.00/
+		);
 	});
 
 	it('takes nothing once complete, resumes if the target is raised, and stops on request', async () => {
