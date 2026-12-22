@@ -15,11 +15,15 @@ import {
 	type SavingsMember
 } from '$lib/server/db/schema/index';
 import { monthsAfter } from '$lib/savings-core';
+import { businessDateFor } from '$lib/server/time';
 import { isSecondHalf, scheduledShare } from './loans';
 
 export class SavingsError extends Error {}
 
 const centavos = (p: number) => Math.round(p * 100);
+const peso = (c: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(c / 100);
+/** A number field whose "not a number" error reads like the others. */
+const num = (error: string) => z.coerce.number({ error });
 
 // ---------------------------------------------------------------------------
 // Fund rules — Main HR's, under Settings → Savings fund
@@ -40,12 +44,12 @@ const settingsSchema = z.object({
 export type SavingsSettings = z.infer<typeof settingsSchema>;
 
 export const savingsSettingsForm = z.object({
-	target: z.coerce.number().min(1, 'Enter a target of at least ₱1.').max(100_000_000),
-	interest: z.coerce.number().min(0, 'Interest cannot be negative.').max(10, 'Interest is at most 10% a month.'),
-	maxLoan: z.coerce.number().min(1, 'Enter a largest loan of at least ₱1.').max(100_000_000),
-	multiple: z.coerce.number().min(0.1, 'Enter how many times their savings a member can borrow.').max(100),
-	maxTerm: z.coerce.number().int('The longest term is in whole months.').min(1, 'The longest term is at least 1 month.').max(120, 'The longest term is at most 120 months.'),
-	minTakeHome: z.coerce.number().min(0, 'The lowest take-home pay cannot be negative.').max(1_000_000)
+	target: num('Enter the target per member.').min(1, 'Enter a target of at least ₱1.').max(100_000_000),
+	interest: num('Enter the loan interest.').min(0, 'Interest cannot be negative.').max(10, 'Interest is at most 10% a month.'),
+	maxLoan: num('Enter the largest loan.').min(1, 'Enter a largest loan of at least ₱1.').max(100_000_000),
+	multiple: num('Enter how many times their savings a member can borrow.').min(0.1, 'Enter how many times their savings a member can borrow.').max(100),
+	maxTerm: num('Enter the longest term in months.').int('The longest term is in whole months.').min(1, 'The longest term is at least 1 month.').max(120, 'The longest term is at most 120 months.'),
+	minTakeHome: num('Enter the lowest take-home pay.').min(0, 'The lowest take-home pay cannot be negative.').max(1_000_000)
 });
 
 async function orgConfig(organizationId: string) {
@@ -97,10 +101,13 @@ export function reachMonth(i: { balance: number; target: number; monthly: number
 // Forms
 // ---------------------------------------------------------------------------
 
-const monthly = z.coerce.number().min(1, 'Enter a monthly amount of at least ₱1.').max(1_000_000);
-const opening = z.coerce.number().min(0, 'Savings before this system cannot be negative.').max(100_000_000).optional();
+const monthly = num('Enter the monthly amount.').min(1, 'Enter a monthly amount of at least ₱1.').max(1_000_000);
+const opening = num('Enter what they saved before this system.').min(0, 'Savings before this system cannot be negative.').max(100_000_000).optional();
 const startPeriod = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Pick the first month it is deducted.');
-const consentOn = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the date they signed the deduction consent.');
+const consentOn = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the date they signed the deduction consent.')
+	.refine((d) => d <= businessDateFor('Asia/Manila'), 'The consent date cannot be in the future.');
 
 export const memberFormSchema = z.object({
 	employeeId: z.string().uuid('Pick the employee.'),
@@ -342,6 +349,17 @@ async function getMember(organizationId: string, memberId: string) {
 	return row;
 }
 
+/** Savings from before this system, plus what payroll already saved, can't pass the target. */
+async function checkOpening(organizationId: string, openingCentavos: number, payrollSaved: number) {
+	const { targetCentavos } = await getSavingsSettings(organizationId);
+	if (openingCentavos + payrollSaved <= targetCentavos) return;
+	throw new SavingsError(
+		payrollSaved > 0
+			? `Savings before this system can be at most ${peso(Math.max(0, targetCentavos - payrollSaved))}: the ${peso(targetCentavos)} target less the ${peso(payrollSaved)} payroll already saved.`
+			: `Savings before this system can be at most the ${peso(targetCentavos)} target.`
+	);
+}
+
 export async function addMember(organizationId: string, input: z.infer<typeof memberFormSchema>, userId: string | null) {
 	const person = await db
 		.select({ status: employees.status })
@@ -351,6 +369,7 @@ export async function addMember(organizationId: string, input: z.infer<typeof me
 	if (!person) throw new SavingsError('That employee does not exist.');
 	if (person.status === 'separated') throw new SavingsError('That employee has already left.');
 	const openingCentavos = centavos(input.opening ?? 0);
+	await checkOpening(organizationId, openingCentavos, 0);
 	return db.transaction(async (tx) => {
 		const [member] = await tx
 			.insert(savingsMembers)
@@ -385,6 +404,7 @@ export async function editMember(organizationId: string, input: z.infer<typeof m
 	if (openingAfter !== openingBefore && (await withdrawnByMember([before.id])).has(before.id)) {
 		throw new SavingsError('Their savings were already settled. Undo that on their separation before correcting the amount.');
 	}
+	if (openingAfter !== openingBefore) await checkOpening(organizationId, openingAfter, (await savedByMember([before.id])).get(before.id) ?? 0);
 	const after = await db.transaction(async (tx) => {
 		const [row] = await tx
 			.update(savingsMembers)
